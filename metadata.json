@@ -1,0 +1,6 @@
+{
+  "name": "FoodScan POP – Smart Food Health Analyzer",
+  "description": "What's really in your food? Scan barcodes, decode nutrition labels, compare packaged foods side-by-side, and discover better alternatives in a playful neo-brutalist PWA.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

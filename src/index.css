@@ -1,0 +1,152 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: 'Bricolage Grotesque', system-ui, sans-serif;
+    --font-sans: 'Plus Jakarta Sans', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+    --pop-canvas: #FAF7F0;
+    --pop-surface: #FFFFFF;
+    --pop-ink: #141414;
+    --pop-yellow: #FFE600;
+    --pop-pink: #FF4D94;
+    --pop-violet: #8B5CF6;
+    --pop-mint: #38E59D;
+  }
+
+  .dark {
+    --pop-canvas: #131217;
+    --pop-surface: #1D1B24;
+    --pop-ink: #FAF7F0;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+  }
+
+  html.a11y-large-text {
+    font-size: 112.5%;
+  }
+
+  html.a11y-high-contrast body {
+    --pop-ink: #000000;
+  }
+
+  html.a11y-reduced-motion *,
+  html.a11y-reduced-motion *::before,
+  html.a11y-reduced-motion *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  .font-mono-num {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Neo-brutalist signature surfaces with irregular playful radii */
+.pop-card {
+  border: 2.5px solid #141414;
+  border-radius: 22px 10px 24px 14px;
+  box-shadow: 5px 5px 0px #141414;
+}
+
+.dark .pop-card {
+  border-color: #3E3A4D;
+  box-shadow: 5px 5px 0px #09080C;
+}
+
+.pop-card-alt {
+  border: 2.5px solid #141414;
+  border-radius: 12px 24px 12px 22px;
+  box-shadow: 4px 4px 0px #141414;
+}
+
+.dark .pop-card-alt {
+  border-color: #3E3A4D;
+  box-shadow: 4px 4px 0px #09080C;
+}
+
+.pop-btn {
+  border: 2.5px solid #141414;
+  border-radius: 16px 10px 16px 12px;
+  box-shadow: 4px 4px 0px #141414;
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 140ms cubic-bezier(0.16, 1, 0.3, 1), background-color 140ms ease;
+}
+
+.pop-btn:hover:not(:disabled) {
+  transform: translate(-1px, -1px);
+  box-shadow: 5px 5px 0px #141414;
+}
+
+.pop-btn:active:not(:disabled) {
+  transform: translate(2px, 2px);
+  box-shadow: 2px 2px 0px #141414;
+}
+
+.dark .pop-btn {
+  border-color: #4A455C;
+  box-shadow: 4px 4px 0px #09080C;
+}
+
+.dark .pop-btn:hover:not(:disabled) {
+  box-shadow: 5px 5px 0px #09080C;
+}
+
+.dark .pop-btn:active:not(:disabled) {
+  box-shadow: 2px 2px 0px #09080C;
+}
+
+.pop-input {
+  border: 2.5px solid #141414;
+  border-radius: 14px 10px 14px 10px;
+  box-shadow: 3px 3px 0px #141414;
+}
+
+.dark .pop-input {
+  border-color: #4A455C;
+  box-shadow: 3px 3px 0px #09080C;
+}
+
+.a11y-high-contrast .pop-card,
+.a11y-high-contrast .pop-card-alt,
+.a11y-high-contrast .pop-btn,
+.a11y-high-contrast .pop-input {
+  border-width: 3px;
+}
+
+/* Custom scanner beam animation */
+@keyframes scan-beam {
+  0%, 100% {
+    transform: translateY(0%);
+  }
+  50% {
+    transform: translateY(210px);
+  }
+}
+
+.animate-scan-beam {
+  animation: scan-beam 2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-scan-beam {
+    animation: none;
+  }
+}
+
+/* Focus visibility */
+*:focus-visible {
+  outline: 3px solid #8B5CF6;
+  outline-offset: 2px;
+}

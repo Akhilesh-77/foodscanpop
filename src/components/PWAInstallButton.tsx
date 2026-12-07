@@ -109,7 +109,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({variant = 'co
                   </li>
                   <li className="flex items-start gap-2.5">
                     <span className="font-mono-num font-bold">3.</span>
-                    <span>Saved products, comparison history, and demo catalog remain accessible offline.</span>
+                    <span>Saved products, comparison history, and the 120-product verified UPC catalogue remain accessible offline.</span>
                   </li>
                 </ol>
               )}
@@ -141,7 +141,7 @@ export const OfflineIndicator: React.FC = () => {
       className="fixed bottom-20 left-4 right-4 z-50 mx-auto flex max-w-md items-center gap-2.5 rounded-xl border-[2.5px] border-[#141414] bg-[#FFE600] px-4 py-2.5 text-xs font-bold text-[#141414] shadow-[4px_4px_0px_#141414] lg:bottom-5 lg:left-auto lg:right-5"
     >
       <WifiOff className="h-4 w-4 shrink-0" />
-      <span>Offline Mode — Saved products, history, and demo catalog are ready locally.</span>
+      <span>Offline Mode — Saved products, history, and 120 verified UPC records are ready locally.</span>
     </div>
   );
 };

@@ -9,12 +9,11 @@ import {
   Upload,
 } from 'lucide-react';
 import {SAMPLE_RECEIPTS, SampleReceiptTemplate} from '../data/receipts';
-import {getProductById} from '../data/products';
 import {useApp} from '../context/AppContext';
 import {AnalyzedReceipt} from '../types';
 
 export const ReceiptScannerPage: React.FC = () => {
-  const {addReceiptRecord} = useApp();
+  const {getProduct, addReceiptRecord} = useApp();
   const [uploadedPreview, setUploadedPreview] = useState<string | null>(null);
   const [uploadedName, setUploadedName] = useState<string | null>(null);
   const [isScanning, setIsScanning] = useState(false);
@@ -32,7 +31,7 @@ export const ReceiptScannerPage: React.FC = () => {
       );
       const analyzed: AnalyzedReceipt = {
         id: `rcpt-${Date.now()}`,
-        storeName: customSource ? `${template.storeName} (Demo Simulation)` : template.storeName,
+        storeName: customSource ? `${template.storeName} (Simulated OCR Demo)` : template.storeName,
         dateLabel: template.dateLabel,
         analyzedAt: new Date().toISOString(),
         isSimulatedOcr: true,
@@ -42,7 +41,7 @@ export const ReceiptScannerPage: React.FC = () => {
       setActiveReceipt(analyzed);
       addReceiptRecord(analyzed);
       setIsScanning(false);
-    }, 900);
+    }, 850);
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -55,7 +54,7 @@ export const ReceiptScannerPage: React.FC = () => {
     };
     reader.readAsDataURL(file);
     setUploadNote(
-      'Image loaded. Because this offline PWA runs simulated OCR without a cloud vision backend, click "Run Demo OCR Simulation" to preview receipt line-item extraction with sample grocery items.',
+      'Receipt photo loaded. Receipt OCR runs as a clearly labeled client-side simulation matching verified UPCs from the local directory — click "Run Demo OCR Simulation" to preview extraction.',
     );
   };
 
@@ -65,31 +64,39 @@ export const ReceiptScannerPage: React.FC = () => {
     let totalProtein = 0;
     let totalSugar = 0;
     let matchedCount = 0;
-    let highestSugarItem: {id: string; name: string; sugar: number; unit: string} | null = null;
-    let highestProteinItem: {id: string; name: string; protein: number} | null = null;
+    let highestSugarItem: {barcode: string; name: string; sugar: number; unit: string} | null =
+      null;
+    let highestProteinItem: {barcode: string; name: string; protein: number} | null = null;
 
     for (const line of activeReceipt.items) {
       if (!line.productId) continue;
-      const prod = getProductById(line.productId);
+      const prod = getProduct(line.productId);
       if (!prod) continue;
+      const src = prod.perServing.calories !== null ? prod.perServing : prod.per100;
       matchedCount += line.quantity;
-      totalCalories += prod.perServing.calories * line.quantity;
-      totalProtein += prod.perServing.protein * line.quantity;
-      totalSugar += prod.perServing.sugar * line.quantity;
+      totalCalories += (src.calories ?? 0) * line.quantity;
+      totalProtein += (src.protein ?? 0) * line.quantity;
+      totalSugar += (src.sugar ?? 0) * line.quantity;
 
-      if (!highestSugarItem || prod.per100.sugar > highestSugarItem.sugar) {
+      if (
+        prod.per100.sugar !== null &&
+        (!highestSugarItem || prod.per100.sugar > highestSugarItem.sugar)
+      ) {
         highestSugarItem = {
-          id: prod.id,
+          barcode: prod.barcode,
           name: prod.name,
           sugar: prod.per100.sugar,
           unit: prod.unitType,
         };
       }
-      if (!highestProteinItem || prod.perServing.protein > highestProteinItem.protein) {
+      if (
+        src.protein !== null &&
+        (!highestProteinItem || src.protein > highestProteinItem.protein)
+      ) {
         highestProteinItem = {
-          id: prod.id,
+          barcode: prod.barcode,
           name: prod.name,
-          protein: prod.perServing.protein,
+          protein: src.protein,
         };
       }
     }
@@ -102,30 +109,29 @@ export const ReceiptScannerPage: React.FC = () => {
       highestSugarItem,
       highestProteinItem,
     };
-  }, [activeReceipt]);
+  }, [activeReceipt, getProduct]);
 
   return (
     <div className="space-y-6">
       <header>
         <p className="text-xs font-bold text-[#8B5CF6] dark:text-[#C4B5FD]">
-          Simulated OCR Prototype · Shopping Basket Analyzer
+          Simulated Receipt OCR · Linked to Verified Open Food Facts UPCs
         </p>
         <h1 className="font-display text-3xl font-extrabold tracking-tight">
           Receipt Scanner
         </h1>
         <p className="mt-1 text-sm text-[#141414]/75 dark:text-[#FAF7F0]/75">
-          Upload a grocery receipt photo or pick a sample receipt below to extract packaged items, prices, and a basket nutrition summary.
+          Upload a receipt image or test a sample shopping receipt below to see matched verified products, prices, and a basket nutrition summary.
         </p>
       </header>
 
       <div className="grid gap-6 lg:grid-cols-12">
-        {/* Upload / Photo Panel */}
         <section className="pop-card bg-white dark:bg-[#1D1B24] p-6 lg:col-span-5">
           <h2 className="font-display text-lg font-extrabold">
             Photograph or Upload Receipt
           </h2>
           <p className="mt-1 text-xs text-[#141414]/65 dark:text-[#FAF7F0]/65">
-            Supports mobile camera capture or image file upload. Runs simulated local OCR matching for prototype testing.
+            Capture or select an image to run simulated receipt parsing mapped to verified catalogue products.
           </p>
 
           <label className="mt-4 flex min-h-[170px] cursor-pointer flex-col items-center justify-center rounded-2xl border-[2.5px] border-dashed border-[#141414] dark:border-[#4A455C] bg-[#FAF7F0] dark:bg-[#272433] p-5 text-center hover:bg-[#FFE600]/20">
@@ -171,13 +177,12 @@ export const ReceiptScannerPage: React.FC = () => {
           )}
         </section>
 
-        {/* Sample Demo Receipts */}
         <section className="pop-card-alt bg-white dark:bg-[#1D1B24] p-6 lg:col-span-7">
           <h2 className="font-display text-lg font-extrabold">
-            Try Sample Demonstration Receipts
+            Try Sample Shopping Receipts
           </h2>
           <p className="mt-1 text-xs text-[#141414]/65 dark:text-[#FAF7F0]/65">
-            Tap any realistic sample receipt to inspect simulated OCR line-item extraction and basket nutrition totals.
+            Each sample receipt maps extracted line items directly to verified UPC product records.
           </p>
 
           <div className="mt-4 grid gap-3.5 sm:grid-cols-3">
@@ -218,28 +223,19 @@ export const ReceiptScannerPage: React.FC = () => {
         </section>
       </div>
 
-      {/* Scanning Loading State */}
       {isScanning && (
-        <div
-          role="status"
-          className="pop-card bg-[#FFE600] p-6 text-center text-[#141414]"
-        >
+        <div role="status" className="pop-card bg-[#FFE600] p-6 text-center text-[#141414]">
           <p className="font-display text-xl font-extrabold">
             Running Simulated OCR Extraction...
           </p>
           <p className="mt-1 text-xs font-semibold">
-            Reading line items, matching demonstration products, and computing basket totals.
+            Matching receipt lines to verified Open Food Facts UPC records.
           </p>
-          <div className="mx-auto mt-4 h-3.5 max-w-md overflow-hidden rounded-lg border-2 border-[#141414] bg-white">
-            <div className="h-full w-2/3 animate-pulse bg-[#8B5CF6]" />
-          </div>
         </div>
       )}
 
-      {/* Analyzed Receipt Output */}
       {activeReceipt && nutritionSummary && (
         <div className="grid gap-6 lg:grid-cols-12">
-          {/* Extracted Line Items */}
           <section className="pop-card bg-white dark:bg-[#1D1B24] p-6 lg:col-span-7">
             <div className="flex flex-wrap items-baseline justify-between gap-2 border-b-2 border-dashed border-[#141414]/30 dark:border-white/20 pb-4">
               <div>
@@ -260,7 +256,7 @@ export const ReceiptScannerPage: React.FC = () => {
 
             <ul className="mt-4 divide-y-2 divide-[#141414]/10 dark:divide-white/10">
               {activeReceipt.items.map((line, i) => {
-                const matched = line.productId ? getProductById(line.productId) : null;
+                const matched = line.productId ? getProduct(line.productId) : null;
                 return (
                   <li
                     key={`${line.rawText}-${i}`}
@@ -272,7 +268,7 @@ export const ReceiptScannerPage: React.FC = () => {
                       </p>
                       {matched ? (
                         <Link
-                          to={`/product/${matched.id}`}
+                          to={`/product/${encodeURIComponent(matched.barcode)}`}
                           className="mt-0.5 inline-flex items-center gap-1.5 font-display text-base font-extrabold hover:underline"
                         >
                           <CheckCircle2 className="h-4 w-4 shrink-0 text-[#15803D] dark:text-[#38E59D]" />
@@ -290,7 +286,7 @@ export const ReceiptScannerPage: React.FC = () => {
                       </span>
                       {matched && (
                         <Link
-                          to={`/product/${matched.id}`}
+                          to={`/product/${encodeURIComponent(matched.barcode)}`}
                           aria-label={`Inspect ${matched.name}`}
                           className="flex h-9 w-9 items-center justify-center rounded-lg border-2 border-[#141414] bg-[#FFE600] text-[#141414]"
                         >
@@ -304,7 +300,6 @@ export const ReceiptScannerPage: React.FC = () => {
             </ul>
           </section>
 
-          {/* Shopping Nutrition Summary */}
           <section className="pop-card flex flex-col justify-between bg-[#38E59D] p-6 text-[#141414] lg:col-span-5">
             <div>
               <h2 className="font-display text-2xl font-extrabold">
@@ -312,7 +307,7 @@ export const ReceiptScannerPage: React.FC = () => {
               </h2>
               <p className="mt-1 text-xs font-semibold text-[#141414]/80">
                 Aggregated across {nutritionSummary.matchedCount} matched packaged unit
-                {nutritionSummary.matchedCount === 1 ? '' : 's'} (1 labeled serving per unit).
+                {nutritionSummary.matchedCount === 1 ? '' : 's'} using listed serving values.
               </p>
 
               <div className="mt-5 grid grid-cols-3 gap-3">
@@ -346,7 +341,7 @@ export const ReceiptScannerPage: React.FC = () => {
                       {nutritionSummary.highestSugarItem.unit})
                     </p>
                     <Link
-                      to={`/alternatives?for=${nutritionSummary.highestSugarItem.id}`}
+                      to={`/alternatives?for=${encodeURIComponent(nutritionSummary.highestSugarItem.barcode)}`}
                       className="mt-2 inline-flex items-center gap-1 underline decoration-2 underline-offset-4"
                     >
                       <Sparkles className="h-3.5 w-3.5" />
@@ -357,10 +352,10 @@ export const ReceiptScannerPage: React.FC = () => {
 
                 {nutritionSummary.highestProteinItem && (
                   <div className="rounded-xl border-2 border-[#141414] bg-white p-3.5">
-                    <p>Highest protein per serving in basket:</p>
+                    <p>Highest protein item in basket:</p>
                     <p className="mt-0.5 font-display text-base font-extrabold">
                       {nutritionSummary.highestProteinItem.name} (
-                      {nutritionSummary.highestProteinItem.protein}g / serving)
+                      {nutritionSummary.highestProteinItem.protein}g)
                     </p>
                   </div>
                 )}
@@ -368,7 +363,7 @@ export const ReceiptScannerPage: React.FC = () => {
             </div>
 
             <p className="mt-5 text-[11px] font-semibold text-[#141414]/80">
-              Demonstration OCR analysis only. Non-packaged lines are excluded from packaged-food totals.
+              Receipt OCR is simulated for demonstration; matched product nutrition comes from verified Open Food Facts records.
             </p>
           </section>
         </div>

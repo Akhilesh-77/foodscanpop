@@ -4,6 +4,7 @@ export interface TranslationBundle {
   tagline: string;
   navHome: string;
   navScan: string;
+  navDirectory: string;
   navCompare: string;
   navHistory: string;
   navProfile: string;
@@ -14,7 +15,7 @@ export interface TranslationBundle {
   greetingEvening: string;
   scanYourFood: string;
   searchPlaceholder: string;
-  demoNoticeShort: string;
+  dataNoticeShort: string;
 }
 
 export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
@@ -22,6 +23,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
     tagline: "What's Really in Your Food?",
     navHome: 'Home',
     navScan: 'Scan',
+    navDirectory: 'UPC List',
     navCompare: 'Compare',
     navHistory: 'History',
     navProfile: 'Profile',
@@ -31,13 +33,14 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
     greetingAfternoon: 'Hey there',
     greetingEvening: 'Good evening',
     scanYourFood: 'Scan Your Food',
-    searchPlaceholder: 'Search snacks, cereals, drinks, or barcodes...',
-    demoNoticeShort: 'Prototype using demonstration packaged-food data',
+    searchPlaceholder: 'Search by product name or enter UPC barcode...',
+    dataNoticeShort: 'Powered by Open Food Facts · 120 verified offline UPCs',
   },
   es: {
     tagline: '¿Qué hay realmente en tu comida?',
     navHome: 'Inicio',
     navScan: 'Escanear',
+    navDirectory: 'Lista UPC',
     navCompare: 'Comparar',
     navHistory: 'Historial',
     navProfile: 'Perfil',
@@ -47,13 +50,14 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
     greetingAfternoon: 'Hola',
     greetingEvening: 'Buenas noches',
     scanYourFood: 'Escanea tu Comida',
-    searchPlaceholder: 'Buscar productos, marcas o códigos de barras...',
-    demoNoticeShort: 'Prototipo con datos de demostración de alimentos',
+    searchPlaceholder: 'Buscar por nombre o ingresar código UPC...',
+    dataNoticeShort: 'Con datos de Open Food Facts · 120 UPCs verificados',
   },
   fr: {
     tagline: "Qu'y a-t-il vraiment dans vos aliments ?",
     navHome: 'Accueil',
     navScan: 'Scanner',
+    navDirectory: 'Codes UPC',
     navCompare: 'Comparer',
     navHistory: 'Historique',
     navProfile: 'Profil',
@@ -63,13 +67,14 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
     greetingAfternoon: 'Salut',
     greetingEvening: 'Bonsoir',
     scanYourFood: 'Scanner un Produit',
-    searchPlaceholder: 'Rechercher un produit, une marque ou un code-barres...',
-    demoNoticeShort: 'Prototype utilisant des données de démonstration',
+    searchPlaceholder: 'Rechercher un produit ou saisir un code UPC...',
+    dataNoticeShort: 'Alimenté par Open Food Facts · 120 UPC vérifiés',
   },
   hi: {
     tagline: 'आपके खाने में असल में क्या है?',
     navHome: 'होम',
     navScan: 'स्कैन',
+    navDirectory: 'UPC सूची',
     navCompare: 'तुलना',
     navHistory: 'हिस्ट्री',
     navProfile: 'प्रोफ़ाइल',
@@ -79,7 +84,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
     greetingAfternoon: 'नमस्ते',
     greetingEvening: 'शुभ संध्या',
     scanYourFood: 'अपना खाना स्कैन करें',
-    searchPlaceholder: 'स्नैक्स, ड्रिंक्स या बारकोड खोजें...',
-    demoNoticeShort: 'डेमो फूड डेटा के साथ प्रोटोटाइप',
+    searchPlaceholder: 'उत्पाद का नाम या UPC बारकोड खोजें...',
+    dataNoticeShort: 'Open Food Facts द्वारा संचालित · 120 सत्यापित UPC',
   },
 };

@@ -1,7 +1,10 @@
 import React, {createContext, useContext, useEffect, useMemo, useState} from 'react';
 import {TRANSLATIONS, TranslationBundle} from '../i18n/translations';
+import {VERIFIED_UPC_CATALOG} from '../data/upcCatalog';
+import {barcodesMatch} from '../utils/barcode';
 import {
   AnalyzedReceipt,
+  CatalogProductRecord,
   ComparisonRecord,
   DietaryTag,
   ScanRecord,
@@ -9,12 +12,13 @@ import {
 } from '../types';
 
 const STORAGE_KEYS = {
-  PREFS: 'foodscan_pop_prefs_v1',
-  SCANS: 'foodscan_pop_scans_v1',
-  SAVED: 'foodscan_pop_saved_v1',
-  LOGGED: 'foodscan_pop_logged_today_v1',
-  COMPARISONS: 'foodscan_pop_comparisons_v1',
-  RECEIPTS: 'foodscan_pop_receipts_v1',
+  PREFS: 'foodscan_pop_prefs_v2',
+  SCANS: 'foodscan_pop_scans_v2',
+  SAVED: 'foodscan_pop_saved_v2',
+  LOGGED: 'foodscan_pop_logged_today_v2',
+  COMPARISONS: 'foodscan_pop_comparisons_v2',
+  RECEIPTS: 'foodscan_pop_receipts_v2',
+  CACHED_PRODUCTS: 'foodscan_pop_cached_products_v2',
 };
 
 const DEFAULT_PREFS: UserPreferences = {
@@ -32,33 +36,39 @@ const DEFAULT_PREFS: UserPreferences = {
 const INITIAL_SCANS: ScanRecord[] = [
   {
     id: 'seed-scan-1',
-    productId: 'zap-os-honey',
+    productId: '0016000170032',
+    barcode: '0016000170032',
+    productName: 'Cheerios',
     scannedAt: new Date(Date.now() - 1000 * 60 * 35).toISOString(),
-    method: 'demo-tap',
+    method: 'directory',
   },
   {
     id: 'seed-scan-2',
-    productId: 'cloud-greek-berry',
+    productId: '0857777004195',
+    barcode: '0857777004195',
+    productName: 'Blueberry RXBAR',
     scannedAt: new Date(Date.now() - 1000 * 60 * 140).toISOString(),
     method: 'barcode',
   },
   {
     id: 'seed-scan-3',
-    productId: 'oat-almond-bar',
+    productId: '0049000050103',
+    barcode: '0049000050103',
+    productName: 'Coca Cola',
     scannedAt: new Date(Date.now() - 1000 * 60 * 280).toISOString(),
-    method: 'demo-tap',
+    method: 'manual-upc',
   },
 ];
 
-const INITIAL_SAVED: string[] = ['oat-almond-bar', 'plain-skyr-tub'];
+const INITIAL_SAVED: string[] = ['0016000170032', '0857777004195', '0190646631727'];
 
-const INITIAL_LOGGED: string[] = ['zap-os-honey', 'cloud-greek-berry', 'oat-almond-bar'];
+const INITIAL_LOGGED: string[] = ['0016000170032', '0857777004195'];
 
 const INITIAL_COMPARISONS: ComparisonRecord[] = [
   {
     id: 'seed-cmp-1',
-    productAId: 'zap-os-honey',
-    productBId: 'oats-plain-pop',
+    productAId: '0016000122543',
+    productBId: '0016000170032',
     comparedAt: new Date(Date.now() - 1000 * 60 * 90).toISOString(),
   },
 ];
@@ -77,8 +87,15 @@ interface AppContextValue {
   preferences: UserPreferences;
   updatePreferences: (patch: Partial<UserPreferences>) => void;
   toggleDietaryPreference: (tag: DietaryTag) => void;
+  cachedProducts: Record<string, CatalogProductRecord>;
+  allKnownProducts: CatalogProductRecord[];
+  getProduct: (idOrBarcode: string) => CatalogProductRecord | undefined;
+  cacheProduct: (product: CatalogProductRecord) => void;
   scanHistory: ScanRecord[];
-  addScanRecord: (productId: string, method: ScanRecord['method']) => void;
+  addScanRecord: (
+    product: Pick<CatalogProductRecord, 'id' | 'barcode' | 'name'>,
+    method: ScanRecord['method'],
+  ) => void;
   removeScanRecord: (recordId: string) => void;
   savedIds: string[];
   toggleSavedProduct: (productId: string) => void;
@@ -89,7 +106,7 @@ interface AppContextValue {
   receiptHistory: AnalyzedReceipt[];
   addReceiptRecord: (receipt: AnalyzedReceipt) => void;
   clearAllHistory: () => void;
-  resetDemoData: () => void;
+  resetSampleHistory: () => void;
   t: TranslationBundle;
 }
 
@@ -100,6 +117,9 @@ export const AppProvider: React.FC<{children: React.ReactNode}> = ({children}) =
     ...DEFAULT_PREFS,
     ...readStorage<Partial<UserPreferences>>(STORAGE_KEYS.PREFS, {}),
   }));
+  const [cachedProducts, setCachedProducts] = useState<Record<string, CatalogProductRecord>>(() =>
+    readStorage<Record<string, CatalogProductRecord>>(STORAGE_KEYS.CACHED_PRODUCTS, {}),
+  );
   const [scanHistory, setScanHistory] = useState<ScanRecord[]>(() =>
     readStorage<ScanRecord[]>(STORAGE_KEYS.SCANS, INITIAL_SCANS),
   );
@@ -121,15 +141,23 @@ export const AppProvider: React.FC<{children: React.ReactNode}> = ({children}) =
     try {
       localStorage.setItem(STORAGE_KEYS.PREFS, JSON.stringify(preferences));
     } catch {
-      // Ignore storage quota errors
+      // ignore
     }
   }, [preferences]);
 
   useEffect(() => {
     try {
+      localStorage.setItem(STORAGE_KEYS.CACHED_PRODUCTS, JSON.stringify(cachedProducts));
+    } catch {
+      // ignore
+    }
+  }, [cachedProducts]);
+
+  useEffect(() => {
+    try {
       localStorage.setItem(STORAGE_KEYS.SCANS, JSON.stringify(scanHistory));
     } catch {
-      // Ignore storage quota errors
+      // ignore
     }
   }, [scanHistory]);
 
@@ -137,7 +165,7 @@ export const AppProvider: React.FC<{children: React.ReactNode}> = ({children}) =
     try {
       localStorage.setItem(STORAGE_KEYS.SAVED, JSON.stringify(savedIds));
     } catch {
-      // Ignore storage quota errors
+      // ignore
     }
   }, [savedIds]);
 
@@ -145,7 +173,7 @@ export const AppProvider: React.FC<{children: React.ReactNode}> = ({children}) =
     try {
       localStorage.setItem(STORAGE_KEYS.LOGGED, JSON.stringify(loggedTodayIds));
     } catch {
-      // Ignore storage quota errors
+      // ignore
     }
   }, [loggedTodayIds]);
 
@@ -153,7 +181,7 @@ export const AppProvider: React.FC<{children: React.ReactNode}> = ({children}) =
     try {
       localStorage.setItem(STORAGE_KEYS.COMPARISONS, JSON.stringify(comparisonHistory));
     } catch {
-      // Ignore storage quota errors
+      // ignore
     }
   }, [comparisonHistory]);
 
@@ -161,11 +189,11 @@ export const AppProvider: React.FC<{children: React.ReactNode}> = ({children}) =
     try {
       localStorage.setItem(STORAGE_KEYS.RECEIPTS, JSON.stringify(receiptHistory));
     } catch {
-      // Ignore storage quota errors
+      // ignore
     }
   }, [receiptHistory]);
 
-  // Apply Theme & Accessibility classes on documentElement
+  // Apply theme & accessibility classes on <html>
   useEffect(() => {
     const root = document.documentElement;
     const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
@@ -188,6 +216,36 @@ export const AppProvider: React.FC<{children: React.ReactNode}> = ({children}) =
     preferences.highContrast,
   ]);
 
+  const allKnownProducts = useMemo(() => {
+    const map = new Map<string, CatalogProductRecord>();
+    for (const p of VERIFIED_UPC_CATALOG) {
+      map.set(p.barcode, p);
+    }
+    for (const p of Object.values(cachedProducts)) {
+      map.set(p.barcode, p);
+    }
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [cachedProducts]);
+
+  const getProduct = (idOrBarcode: string): CatalogProductRecord | undefined => {
+    if (!idOrBarcode) return undefined;
+    if (cachedProducts[idOrBarcode]) return cachedProducts[idOrBarcode];
+    const cachedMatch = Object.values(cachedProducts).find(
+      (p) => p.id === idOrBarcode || barcodesMatch(p.barcode, idOrBarcode),
+    );
+    if (cachedMatch) return cachedMatch;
+    return VERIFIED_UPC_CATALOG.find(
+      (p) => p.id === idOrBarcode || barcodesMatch(p.barcode, idOrBarcode),
+    );
+  };
+
+  const cacheProduct = (product: CatalogProductRecord) => {
+    setCachedProducts((prev) => ({
+      ...prev,
+      [product.barcode]: product,
+    }));
+  };
+
   const updatePreferences = (patch: Partial<UserPreferences>) => {
     setPreferences((prev) => ({...prev, ...patch}));
   };
@@ -204,14 +262,19 @@ export const AppProvider: React.FC<{children: React.ReactNode}> = ({children}) =
     });
   };
 
-  const addScanRecord = (productId: string, method: ScanRecord['method']) => {
+  const addScanRecord = (
+    product: Pick<CatalogProductRecord, 'id' | 'barcode' | 'name'>,
+    method: ScanRecord['method'],
+  ) => {
     const record: ScanRecord = {
       id: `scan-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      productId,
+      productId: product.barcode,
+      barcode: product.barcode,
+      productName: product.name,
       scannedAt: new Date().toISOString(),
       method,
     };
-    setScanHistory((prev) => [record, ...prev.slice(0, 39)]);
+    setScanHistory((prev) => [record, ...prev.slice(0, 49)]);
   };
 
   const removeScanRecord = (recordId: string) => {
@@ -264,7 +327,7 @@ export const AppProvider: React.FC<{children: React.ReactNode}> = ({children}) =
     setReceiptHistory([]);
   };
 
-  const resetDemoData = () => {
+  const resetSampleHistory = () => {
     setScanHistory(INITIAL_SCANS);
     setSavedIds(INITIAL_SAVED);
     setLoggedTodayIds(INITIAL_LOGGED);
@@ -272,12 +335,19 @@ export const AppProvider: React.FC<{children: React.ReactNode}> = ({children}) =
     setReceiptHistory([]);
   };
 
-  const t = useMemo(() => TRANSLATIONS[preferences.language] ?? TRANSLATIONS.en, [preferences.language]);
+  const t = useMemo(
+    () => TRANSLATIONS[preferences.language] ?? TRANSLATIONS.en,
+    [preferences.language],
+  );
 
   const value: AppContextValue = {
     preferences,
     updatePreferences,
     toggleDietaryPreference,
+    cachedProducts,
+    allKnownProducts,
+    getProduct,
+    cacheProduct,
     scanHistory,
     addScanRecord,
     removeScanRecord,
@@ -290,7 +360,7 @@ export const AppProvider: React.FC<{children: React.ReactNode}> = ({children}) =
     receiptHistory,
     addReceiptRecord,
     clearAllHistory,
-    resetDemoData,
+    resetSampleHistory,
     t,
   };
 

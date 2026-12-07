@@ -3,6 +3,7 @@ import {NavLink, useLocation} from 'react-router-dom';
 import {
   Home,
   ScanBarcode,
+  BookOpen,
   ArrowLeftRight,
   Clock,
   User,
@@ -21,10 +22,19 @@ export const Layout: React.FC<LayoutProps> = ({children}) => {
   const {preferences, t} = useApp();
   const location = useLocation();
 
-  const primaryNav = [
+  const desktopPrimaryNav = [
     {to: '/home', label: t.navHome, icon: Home},
     {to: '/scan', label: t.navScan, icon: ScanBarcode},
+    {to: '/directory', label: 'UPC Directory', icon: BookOpen},
     {to: '/compare', label: t.navCompare, icon: ArrowLeftRight},
+    {to: '/history', label: t.navHistory, icon: Clock},
+    {to: '/profile', label: t.navProfile, icon: User},
+  ];
+
+  const mobileNav = [
+    {to: '/home', label: t.navHome, icon: Home},
+    {to: '/scan', label: t.navScan, icon: ScanBarcode},
+    {to: '/directory', label: t.navDirectory, icon: BookOpen},
     {to: '/history', label: t.navHistory, icon: Clock},
     {to: '/profile', label: t.navProfile, icon: User},
   ];
@@ -44,7 +54,7 @@ export const Layout: React.FC<LayoutProps> = ({children}) => {
           </NavLink>
 
           <nav aria-label="Main navigation" className="space-y-1.5">
-            {primaryNav.map((item) => {
+            {desktopPrimaryNav.map((item) => {
               const Icon = item.icon;
               return (
                 <NavLink
@@ -119,13 +129,13 @@ export const Layout: React.FC<LayoutProps> = ({children}) => {
         </div>
       </main>
 
-      {/* Mobile Bottom Navigation Bar (5 tabs, 64px height <= 15% mobile viewport cap) */}
+      {/* Mobile Bottom Navigation Bar (5 tabs, 64px height) */}
       <nav
         aria-label="Mobile navigation"
         className="fixed bottom-0 left-0 right-0 z-40 border-t-[2.5px] border-[#141414] dark:border-[#3E3A4D] bg-white/95 dark:bg-[#1D1B24]/95 backdrop-blur-md lg:hidden"
       >
         <div className="mx-auto grid h-16 max-w-lg grid-cols-5 items-center px-1">
-          {primaryNav.map((item) => {
+          {mobileNav.map((item) => {
             const Icon = item.icon;
             const isActive =
               location.pathname === item.to ||

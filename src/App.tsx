@@ -5,6 +5,7 @@ import {Layout} from './components/Layout';
 import {OnboardingPage} from './pages/OnboardingPage';
 import {HomePage} from './pages/HomePage';
 import {ScannerPage} from './pages/ScannerPage';
+import {UpcDirectoryPage} from './pages/UpcDirectoryPage';
 import {ProductDetailPage} from './pages/ProductDetailPage';
 import {ComparePage} from './pages/ComparePage';
 import {AlternativesPage} from './pages/AlternativesPage';
@@ -50,6 +51,14 @@ const AppRoutes: React.FC = () => {
           element={
             <Layout>
               <ScannerPage />
+            </Layout>
+          }
+        />
+        <Route
+          path="/directory"
+          element={
+            <Layout>
+              <UpcDirectoryPage />
             </Layout>
           }
         />

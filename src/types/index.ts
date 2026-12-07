@@ -14,62 +14,51 @@ export type DietaryTag =
   | 'Low-Sugar Focus'
   | 'High-Protein Focus';
 
-export interface NutritionValues {
-  calories: number; // kcal
-  sugar: number; // g
-  salt: number; // g
-  fat: number; // g
-  saturatedFat: number; // g
-  protein: number; // g
-  fiber: number; // g
+export type VerificationStatus = 'verified' | 'user_submitted' | 'unverified';
+
+export interface NullableNutritionValues {
+  calories: number | null; // kcal
+  sugar: number | null; // g
+  salt: number | null; // g
+  fat: number | null; // g
+  saturatedFat: number | null; // g
+  protein: number | null; // g
+  fiber: number | null; // g
 }
 
 export interface IngredientItem {
   name: string;
   explanation: string;
-  role: 'Base' | 'Sweetener' | 'Flavoring' | 'Additive' | 'Nutrient';
+  role: 'Base' | 'Sweetener' | 'Flavoring' | 'Additive' | 'Nutrient' | 'Other';
 }
 
-export interface Product {
+export interface CatalogProductRecord {
   id: string;
-  barcode: string;
+  barcode: string; // Stored strictly as string to preserve leading zeros
   name: string;
   brand: string;
   category: ProductCategory;
-  priceUsd: number;
-  servingLabel: string;
-  servingGrams: number;
+  imageUrl: string | null;
+  servingLabel: string | null;
+  servingGrams: number | null;
   unitType: 'g' | 'ml';
-  imageUrl?: string;
-  illustrationVariant:
-    | 'cereal'
-    | 'oats'
-    | 'soda'
-    | 'sparkling'
-    | 'oat-latte'
-    | 'chips'
-    | 'bar'
-    | 'chickpea'
-    | 'yogurt'
-    | 'skyr'
-    | 'ramen'
-    | 'lentil';
-  accentColor: 'yellow' | 'pink' | 'violet' | 'mint';
-  per100: NutritionValues;
-  perServing: NutritionValues;
-  ingredients: IngredientItem[];
-  dietaryTags: DietaryTag[];
+  per100: NullableNutritionValues;
+  perServing: NullableNutritionValues;
+  ingredientsText: string | null;
   allergens: string[];
+  dietaryTags: DietaryTag[];
+  verificationStatus: VerificationStatus;
   dataSource: string;
-  isDemoData: true;
-  shortNote: string;
+  sourceUrl?: string;
 }
 
 export interface ScanRecord {
   id: string;
   productId: string;
+  barcode: string;
+  productName: string;
   scannedAt: string;
-  method: 'barcode' | 'label-demo' | 'demo-tap' | 'manual';
+  method: 'barcode' | 'qr' | 'manual-upc' | 'search' | 'directory' | 'label-photo' | 'user-entry';
 }
 
 export interface ComparisonRecord {

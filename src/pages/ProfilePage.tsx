@@ -54,7 +54,7 @@ export const ProfilePage: React.FC = () => {
     scanHistory,
     savedIds,
     clearAllHistory,
-    resetDemoData,
+    resetSampleHistory,
   } = useApp();
   const isOnline = useOnlineStatus();
   const navigate = useNavigate();
@@ -301,12 +301,12 @@ export const ProfilePage: React.FC = () => {
             <button
               type="button"
               onClick={() => {
-                resetDemoData();
-                flashStatus('Sample demonstration history restored.');
+                resetSampleHistory();
+                flashStatus('Sample verified scan history restored.');
               }}
               className="pop-btn inline-flex min-h-[44px] items-center gap-2 bg-[#38E59D] px-4 py-2 text-xs font-bold text-[#141414] cursor-pointer"
             >
-              <span>Restore Demo History</span>
+              <span>Restore Sample History</span>
             </button>
 
             <button

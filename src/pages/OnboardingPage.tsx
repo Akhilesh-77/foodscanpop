@@ -26,15 +26,15 @@ const DIETARY_OPTIONS: DietaryTag[] = [
 const SLIDES = [
   {
     step: '01',
-    title: 'Scan Any Barcode or Label in Seconds',
+    title: 'Scan Any Retail Barcode or Product QR',
     description:
-      'Use your device camera to read package barcodes, try a sample label photo, or test instant demo scans right from your pocket.',
+      'Use your device camera to scan UPC-A, UPC-E, EAN-8, EAN-13, or product QR codes, type a barcode manually, or launch any item from the UPC Product Directory.',
     accent: 'bg-[#FFE600]',
     icon: ScanBarcode,
     bullets: [
-      'Live camera barcode detection with optional flashlight',
-      'Instant manual search & demo scan fallback',
-      'Works offline with your saved scan history',
+      'Real camera barcode & QR detection with flashlight control',
+      'Live Open Food Facts lookup plus 120 verified offline UPCs',
+      'Manual barcode entry and missing-product submission',
     ],
   },
   {
@@ -132,7 +132,7 @@ export const OnboardingPage: React.FC = () => {
                 )}
               </div>
               <p className="mt-2.5 text-xs font-medium text-[#141414]/65 dark:text-[#FAF7F0]/65">
-                Demo prototype · Uses a curated demonstration catalog of 12 fictional packaged foods.
+                Live Open Food Facts lookup · Includes 120 verified offline UPC retail records.
               </p>
             </div>
           </div>
@@ -294,7 +294,7 @@ export const OnboardingPage: React.FC = () => {
         </div>
 
         <footer className="text-center text-xs font-medium text-[#141414]/60 dark:text-[#FAF7F0]/60">
-          FoodScan POP · Client-side offline-ready PWA · Nutritional values shown are demonstration sample data.
+          FoodScan POP · Offline-ready PWA · Product nutrition &amp; UPC records powered by Open Food Facts.
         </footer>
       </div>
     </div>

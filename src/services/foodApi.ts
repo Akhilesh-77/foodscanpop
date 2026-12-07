@@ -234,13 +234,19 @@ export async function lookupProductByBarcode(
   rawBarcode: string,
   extraProducts: Record<string, CatalogProductRecord>,
 ): Promise<BarcodeLookupResult> {
-  const cleaned = normalizeBarcode(rawBarcode);
+  const trimmedRaw = rawBarcode.trim();
+  const cleaned = normalizeBarcode(trimmedRaw);
   if (!cleaned) {
     return {status: 'not_found', barcode: ''};
   }
 
-  // 1. Search cached / user-submitted products first
-  const cachedMatch = Object.values(extraProducts).find((p) => barcodesMatch(p.barcode, cleaned));
+  // 1. Search cached / user-submitted products first (supports both numeric UPCs and custom IDs)
+  const cachedMatch = Object.values(extraProducts).find(
+    (p) =>
+      p.id === trimmedRaw ||
+      p.barcode === trimmedRaw ||
+      barcodesMatch(p.barcode, cleaned),
+  );
   if (cachedMatch) {
     return {status: 'found', product: cachedMatch, origin: 'local-cache'};
   }
@@ -249,6 +255,11 @@ export async function lookupProductByBarcode(
   const localMatch = VERIFIED_UPC_CATALOG.find((p) => barcodesMatch(p.barcode, cleaned));
   if (localMatch) {
     return {status: 'found', product: localMatch, origin: 'local-catalog'};
+  }
+
+  // Only numeric retail barcodes can be queried on Open Food Facts
+  if (!/^\d{8,14}$/.test(cleaned)) {
+    return {status: 'not_found', barcode: trimmedRaw};
   }
 
   // 3. Offline check before live API call

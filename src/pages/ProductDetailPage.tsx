@@ -14,6 +14,7 @@ import {
   Loader2,
   Plus,
   PlusCircle,
+  QrCode,
   Sparkles,
 } from 'lucide-react';
 import {useApp} from '../context/AppContext';
@@ -22,6 +23,7 @@ import {parseAndExplainIngredients} from '../utils/ingredients';
 import {CatalogProductRecord} from '../types';
 import {ProductVisual} from '../components/ProductVisual';
 import {ManualProductModal} from '../components/ManualProductModal';
+import {ProductQrModal} from '../components/ProductQrModal';
 
 export const ProductDetailPage: React.FC = () => {
   const {id} = useParams<{id: string}>();
@@ -29,6 +31,7 @@ export const ProductDetailPage: React.FC = () => {
   const navigate = useNavigate();
   const {
     getProduct,
+    allKnownProducts,
     cachedProducts,
     cacheProduct,
     addScanRecord,
@@ -46,6 +49,7 @@ export const ProductDetailPage: React.FC = () => {
   const [expandedIngredient, setExpandedIngredient] = useState<string | null>(null);
   const [copiedUpc, setCopiedUpc] = useState(false);
   const [showManualAdd, setShowManualAdd] = useState(false);
+  const [showQrModal, setShowQrModal] = useState(false);
 
   const localProduct = decodedId ? getProduct(decodedId) : undefined;
   const product = localProduct ?? fetchedProduct;
@@ -53,6 +57,7 @@ export const ProductDetailPage: React.FC = () => {
   useEffect(() => {
     setFetchedProduct(null);
     setNotFound(false);
+    setShowQrModal(false);
 
     if (!decodedId) {
       setNotFound(true);
@@ -95,6 +100,26 @@ export const ProductDetailPage: React.FC = () => {
     () => parseAndExplainIngredients(product?.ingredientsText ?? null),
     [product?.ingredientsText],
   );
+
+  const suggestedAlternatives = useMemo(() => {
+    if (!product) return [];
+    return allKnownProducts
+      .filter((candidate) => {
+        if (candidate.barcode === product.barcode) return false;
+        if (candidate.category !== product.category) return false;
+        const lowerSugar =
+          product.per100.sugar !== null &&
+          candidate.per100.sugar !== null &&
+          candidate.per100.sugar < product.per100.sugar - 0.5;
+        const higherProtein =
+          product.per100.protein !== null &&
+          candidate.per100.protein !== null &&
+          candidate.per100.protein > product.per100.protein + 1;
+        return lowerSugar || higherProtein;
+      })
+      .sort((a, b) => (a.per100.sugar ?? 999) - (b.per100.sugar ?? 999))
+      .slice(0, 3);
+  }, [allKnownProducts, product]);
 
   const copyBarcode = async (code: string) => {
     try {
@@ -314,6 +339,15 @@ export const ProductDetailPage: React.FC = () => {
           <div className="flex flex-wrap items-center gap-3">
             <button
               type="button"
+              onClick={() => setShowQrModal(true)}
+              className="pop-btn inline-flex min-h-[46px] items-center gap-2 bg-[#FFE600] px-5 py-2 text-sm font-extrabold text-[#141414] whitespace-nowrap cursor-pointer"
+            >
+              <QrCode className="h-4 w-4" />
+              <span>View QR Code</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => toggleSavedProduct(product.barcode)}
               className={`pop-btn inline-flex min-h-[46px] items-center gap-2 px-4 py-2 text-sm font-bold whitespace-nowrap cursor-pointer ${
                 isSaved
@@ -340,7 +374,7 @@ export const ProductDetailPage: React.FC = () => {
 
             <Link
               to={`/compare?a=${encodeURIComponent(product.barcode)}`}
-              className="pop-btn inline-flex min-h-[46px] items-center gap-2 bg-[#FFE600] px-5 py-2 text-sm font-extrabold text-[#141414] whitespace-nowrap"
+              className="pop-btn inline-flex min-h-[46px] items-center gap-2 bg-white dark:bg-[#272433] px-4 py-2 text-sm font-bold whitespace-nowrap"
             >
               <ArrowLeftRight className="h-4 w-4" />
               <span>Compare</span>
@@ -515,6 +549,52 @@ export const ProductDetailPage: React.FC = () => {
         </section>
       </div>
 
+      {/* Verified Same-Category Alternatives (only when real matching items exist) */}
+      {suggestedAlternatives.length > 0 && (
+        <section className="pop-card bg-white dark:bg-[#1D1B24] p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-display text-xl font-extrabold">
+                Similar Verified Alternatives
+              </h2>
+              <p className="text-xs text-[#141414]/65 dark:text-[#FAF7F0]/65">
+                Same-category items from the verified catalogue with lower sugar or higher protein per 100{product.unitType}.
+              </p>
+            </div>
+            <Link
+              to={`/alternatives?for=${encodeURIComponent(product.barcode)}`}
+              className="text-xs font-extrabold text-[#8B5CF6] dark:text-[#C4B5FD] underline decoration-2 underline-offset-4"
+            >
+              View all options →
+            </Link>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-3">
+            {suggestedAlternatives.map((alt) => (
+              <Link
+                key={alt.barcode}
+                to={`/product/${encodeURIComponent(alt.barcode)}`}
+                className="flex flex-col justify-between rounded-2xl border-2 border-[#141414] dark:border-[#4A455C] bg-[#FAF7F0] dark:bg-[#272433] p-3.5 transition-transform hover:-translate-y-0.5"
+              >
+                <div className="flex items-center gap-3">
+                  <ProductVisual product={alt} className="h-14 w-16 shrink-0 rounded-lg" />
+                  <div className="min-w-0">
+                    <p className="truncate text-[11px] font-semibold opacity-70">{alt.brand}</p>
+                    <p className="line-clamp-2 font-display text-sm font-extrabold leading-tight">
+                      {alt.name}
+                    </p>
+                  </div>
+                </div>
+                <p className="mt-2.5 font-mono-num text-[11px] font-bold opacity-80">
+                  {alt.per100.sugar !== null ? `${alt.per100.sugar}g sugar` : 'Sugar N/A'} ·{' '}
+                  {alt.per100.protein !== null ? `${alt.per100.protein}g protein` : 'Protein N/A'}
+                </p>
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Data Source & Responsible Information Disclosure */}
       <section className="pop-card-alt flex flex-wrap items-start justify-between gap-4 bg-[#FAF7F0] dark:bg-[#1D1B24] p-5">
         <div className="flex items-start gap-3.5 max-w-3xl">
@@ -541,6 +621,10 @@ export const ProductDetailPage: React.FC = () => {
           </a>
         )}
       </section>
+
+      {showQrModal && (
+        <ProductQrModal product={product} onClose={() => setShowQrModal(false)} />
+      )}
     </div>
   );
 };

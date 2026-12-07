@@ -123,11 +123,13 @@ export interface ExtractedQrBarcode {
 }
 
 /**
- * Extracts a retail barcode from direct barcode digits OR QR payloads containing:
+ * Extracts a retail barcode or FoodScan product identifier from direct barcode digits OR QR payloads:
+ * - FoodScan POP product URLs (/product/0016000170032 or /product/<custom-id>)
  * - Open Food Facts product URLs (/product/0016000170032)
  * - GS1 Digital Link URLs (/01/00016000170032)
- * - URL query params (?upc=, ?ean=, ?gtin=, ?barcode=, ?code=)
+ * - URL query params (?upc=, ?ean=, ?gtin=, ?barcode=, ?code=, ?product=)
  * - GS1-128 / QR AI strings like (01)00016000170032
+ * - Compact JSON payloads like {"upc":"0016000170032"}
  */
 export function extractBarcodeFromScan(raw: string): ExtractedQrBarcode | null {
   const trimmed = raw.trim();
@@ -146,7 +148,28 @@ export function extractBarcodeFromScan(raw: string): ExtractedQrBarcode | null {
     return {barcode: gtin, sourceType: 'qr-gs1'};
   }
 
-  // 3. URL parsing (Open Food Facts, GS1 Digital Link, query parameters, product paths)
+  // 3. Compact JSON QR payload (e.g. {"upc":"0016000170032"} or {"productId":"..."})
+  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+    try {
+      const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+      for (const key of ['upc', 'barcode', 'ean', 'gtin', 'productId', 'id']) {
+        const val = parsed[key];
+        if (typeof val === 'string' && val.trim()) {
+          const cleanVal = normalizeBarcode(val);
+          if (/^\d{8}$|^\d{12,14}$/.test(cleanVal)) {
+            return {barcode: cleanVal, sourceType: 'qr-url'};
+          }
+          if (/^[A-Za-z0-9_-]{4,40}$/.test(val.trim())) {
+            return {barcode: val.trim(), sourceType: 'qr-url'};
+          }
+        }
+      }
+    } catch {
+      // Not valid JSON
+    }
+  }
+
+  // 4. URL parsing (FoodScan POP, Open Food Facts, GS1 Digital Link, query parameters, product paths)
   try {
     const url = new URL(trimmed);
 
@@ -160,17 +183,30 @@ export function extractBarcodeFromScan(raw: string): ExtractedQrBarcode | null {
       return {barcode: gtin, sourceType: 'qr-gs1'};
     }
 
-    // Open Food Facts or retail product URL path: /product/<barcode>
-    const productPath = url.pathname.match(/\/(?:product|products|item|upc|ean|gtin)\/(\d{8,14})(?:\/|$)/i);
+    // FoodScan POP or Open Food Facts numeric retail product URL path: /product/<barcode>
+    const productPath = url.pathname.match(
+      /\/(?:product|products|item|upc|ean|gtin)\/(\d{8,14})(?:\/|$)/i,
+    );
     if (productPath) {
       return {barcode: productPath[1], sourceType: 'qr-url'};
     }
 
+    // FoodScan POP custom local product ID path: /product/<id>
+    const customProductPath = url.pathname.match(
+      /\/product\/([A-Za-z0-9][A-Za-z0-9_-]{3,40})(?:\/|$)/i,
+    );
+    if (customProductPath) {
+      return {barcode: decodeURIComponent(customProductPath[1]), sourceType: 'qr-url'};
+    }
+
     // Query params
-    for (const key of ['upc', 'ean', 'gtin', 'barcode', 'code']) {
+    for (const key of ['upc', 'ean', 'gtin', 'barcode', 'code', 'product']) {
       const val = url.searchParams.get(key);
-      if (val && /^\d{8,14}$/.test(val.trim())) {
-        return {barcode: val.trim(), sourceType: 'qr-url'};
+      if (val) {
+        const cleanVal = normalizeBarcode(val);
+        if (/^\d{8,14}$/.test(cleanVal)) {
+          return {barcode: cleanVal, sourceType: 'qr-url'};
+        }
       }
     }
 
@@ -180,7 +216,7 @@ export function extractBarcodeFromScan(raw: string): ExtractedQrBarcode | null {
       return {barcode: segment, sourceType: 'qr-url'};
     }
   } catch {
-    // Not a URL — check for embedded 12-13 digit UPC/EAN token in QR text
+    // Not a URL — check for embedded 8/12/13-digit UPC/EAN token in QR text
     const embedded = trimmed.match(/(?:upc|ean|gtin|barcode|code)[\s:=#-]*(\d{8}|\d{12,13})\b/i);
     if (embedded) {
       return {barcode: embedded[1], sourceType: 'qr-gs1'};

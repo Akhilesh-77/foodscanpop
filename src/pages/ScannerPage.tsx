@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   Flashlight,
   FlashlightOff,
+  ImageUp,
   Keyboard,
   Loader2,
   PlusCircle,
@@ -25,6 +26,7 @@ import {
   normalizeBarcode,
   validateBarcodeFormat,
 } from '../utils/barcode';
+import {buildProductQrUrl} from '../utils/productQr';
 import {CatalogProductRecord, ScanRecord} from '../types';
 import {ProductVisual} from '../components/ProductVisual';
 import {ManualProductModal} from '../components/ManualProductModal';
@@ -32,12 +34,12 @@ import {ManualProductModal} from '../components/ManualProductModal';
 type ScanTab = 'camera' | 'manual' | 'search';
 
 const SUPPORTED_FORMATS = [
+  Html5QrcodeSupportedFormats.QR_CODE,
   Html5QrcodeSupportedFormats.UPC_A,
   Html5QrcodeSupportedFormats.UPC_E,
   Html5QrcodeSupportedFormats.EAN_13,
   Html5QrcodeSupportedFormats.EAN_8,
   Html5QrcodeSupportedFormats.CODE_128,
-  Html5QrcodeSupportedFormats.QR_CODE,
 ];
 
 const QUICK_TEST_BARCODES = [
@@ -67,12 +69,14 @@ export const ScannerPage: React.FC = () => {
   const {cachedProducts, allKnownProducts, cacheProduct, addScanRecord} = useApp();
   const navigate = useNavigate();
 
-  // Camera state
+  // Camera & QR image upload state
   const scannerRef = useRef<Html5Qrcode | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const scanLockRef = useRef(false);
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraStarting, setCameraStarting] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const [decodingImage, setDecodingImage] = useState(false);
   const [torchSupported, setTorchSupported] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
 
@@ -119,11 +123,12 @@ export const ScannerPage: React.FC = () => {
       const extracted = extractBarcodeFromScan(rawCodeOrQr);
       if (!extracted) {
         await stopCamera();
+        scanLockRef.current = false;
         setNotFoundState({
           barcode: rawCodeOrQr.trim().slice(0, 80),
           reason: 'unsupported_qr',
           detail:
-            'The scanned QR code or text does not contain a supported retail barcode (UPC-A, UPC-E, EAN-8, EAN-13) or product URL.',
+            'The scanned QR code or text does not contain a FoodScan POP product link, retail barcode (UPC-A, UPC-E, EAN-8, EAN-13), or supported product URL.',
         });
         return;
       }
@@ -212,8 +217,12 @@ export const ScannerPage: React.FC = () => {
       await scanner.start(
         {facingMode: 'environment'},
         {
-          fps: 10,
-          qrbox: {width: 250, height: 155},
+          fps: 12,
+          qrbox: (viewfinderWidth, viewfinderHeight) => {
+            const minEdge = Math.min(viewfinderWidth, viewfinderHeight);
+            const size = Math.max(200, Math.min(280, Math.floor(minEdge * 0.78)));
+            return {width: size, height: size};
+          },
           aspectRatio: 4 / 3,
         },
         (decodedText) => {
@@ -259,6 +268,41 @@ export const ScannerPage: React.FC = () => {
     } catch {
       setTorchSupported(false);
       setTorchOn(false);
+    }
+  };
+
+  const handleQrImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setCameraError(null);
+    setNotFoundState(null);
+    setDecodingImage(true);
+    await stopCamera();
+
+    const fileScanner = new Html5Qrcode('foodscan-file-qr-reader', {
+      formatsToSupport: SUPPORTED_FORMATS,
+      verbose: false,
+    });
+    try {
+      const decodedText = await fileScanner.scanFile(file, false);
+      fileScanner.clear();
+      setDecodingImage(false);
+      await performRealLookup(decodedText, 'qr');
+    } catch {
+      try {
+        fileScanner.clear();
+      } catch {
+        // ignore clear errors
+      }
+      setDecodingImage(false);
+      setNotFoundState({
+        barcode: file.name,
+        reason: 'unsupported_qr',
+        detail:
+          'No scannable QR code or retail barcode was detected in that image. Make sure the QR code is clear, uncropped, and well-lit.',
+      });
     }
   };
 
@@ -483,34 +527,55 @@ export const ScannerPage: React.FC = () => {
 
             <div className="relative mt-4 flex min-h-[290px] items-center justify-center overflow-hidden rounded-[16px] border-[2.5px] border-[#141414] bg-[#141414]">
               <div id="foodscan-camera-reader" className="w-full" />
+              <div id="foodscan-file-qr-reader" className="hidden" />
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                onChange={(e) => void handleQrImageUpload(e)}
+                className="hidden"
+                aria-label="Upload QR code or barcode image"
+              />
 
-              {!cameraActive && !cameraStarting && (
+              {!cameraActive && !cameraStarting && !decodingImage && (
                 <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#181620] p-6 text-center text-[#FAF7F0]">
                   <div className="flex h-16 w-16 items-center justify-center rounded-2xl border-2 border-[#FFE600] bg-[#FFE600]/15 text-[#FFE600]">
-                    <ScanBarcode className="h-8 w-8" />
+                    <QrCode className="h-8 w-8" />
                   </div>
                   <p className="mt-4 font-display text-lg font-bold">
-                    Scan Retail Barcode or Product QR
+                    Scan Product QR or Retail Barcode
                   </p>
                   <p className="mt-1 max-w-xs text-xs text-[#FAF7F0]/75">
-                    Supports UPC-A, UPC-E, EAN-8, EAN-13, GS1 Digital Link QR, and Open Food Facts QR URLs.
+                    Scan another person&apos;s FoodScan POP Product QR code, any UPC-A / UPC-E / EAN-8 / EAN-13 barcode, or upload a saved QR image.
                   </p>
-                  <button
-                    type="button"
-                    onClick={startCamera}
-                    className="pop-btn mt-5 inline-flex min-h-[48px] items-center gap-2 bg-[#FFE600] px-6 py-2.5 text-sm font-extrabold text-[#141414] cursor-pointer"
-                  >
-                    <Camera className="h-4 w-4" />
-                    <span>Start Camera Scanner</span>
-                  </button>
+                  <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+                    <button
+                      type="button"
+                      onClick={startCamera}
+                      className="pop-btn inline-flex min-h-[48px] items-center gap-2 bg-[#FFE600] px-6 py-2.5 text-sm font-extrabold text-[#141414] cursor-pointer"
+                    >
+                      <Camera className="h-4 w-4" />
+                      <span>Start Camera Scanner</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="pop-btn inline-flex min-h-[48px] items-center gap-2 bg-[#38E59D] px-4 py-2.5 text-xs font-extrabold text-[#141414] cursor-pointer"
+                    >
+                      <ImageUp className="h-4 w-4" />
+                      <span>Scan QR Image</span>
+                    </button>
+                  </div>
                 </div>
               )}
 
-              {cameraStarting && (
+              {(cameraStarting || decodingImage) && (
                 <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#181620] p-6 text-center text-[#FAF7F0]">
                   <Loader2 className="h-8 w-8 animate-spin text-[#FFE600]" />
                   <p className="mt-3 font-display text-base font-bold">
-                    Requesting camera permission...
+                    {decodingImage
+                      ? 'Reading QR code from image...'
+                      : 'Requesting camera permission...'}
                   </p>
                 </div>
               )}
@@ -727,7 +792,7 @@ export const ScannerPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => {
-                  const sampleQr = 'https://world.openfoodfacts.org/product/0016000170032';
+                  const sampleQr = buildProductQrUrl('0016000170032');
                   setUpcInput(sampleQr);
                   void performRealLookup(sampleQr, 'qr');
                 }}
@@ -735,7 +800,7 @@ export const ScannerPage: React.FC = () => {
               >
                 <span className="inline-flex items-center gap-1.5">
                   <QrCode className="h-4 w-4 shrink-0" />
-                  <span>Test Product QR URL (Cheerios)</span>
+                  <span>Test FoodScan Product QR (Cheerios)</span>
                 </span>
                 <span>Run →</span>
               </button>

@@ -111,14 +111,7 @@ const AppRoutes: React.FC = () => {
             </Layout>
           }
         />
-        <Route
-          path="/project-tools/data-explorer"
-          element={
-            <Layout>
-              <DataExplorerPage />
-            </Layout>
-          }
-        />
+        <Route path="/project-tools/data-explorer" element={<DataExplorerPage />} />
         <Route path="*" element={<Navigate to="/home" replace />} />
       </Routes>
     </>

@@ -2,15 +2,27 @@ import React, {useMemo, useState} from 'react';
 import {Link} from 'react-router-dom';
 import {
   ArrowLeft,
+  Braces,
   Check,
-  Code2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Database,
-  Eye,
-  FileJson,
+  Download,
+  FileCode2,
+  Filter,
+  FolderOpen,
   HardDrive,
-  QrCode,
+  Info,
+  Layers,
+  ListTree,
+  Menu,
+  RefreshCw,
+  RotateCcw,
   Search,
+  ServerOff,
+  SlidersHorizontal,
   Table2,
   X,
 } from 'lucide-react';
@@ -18,32 +30,44 @@ import {STORAGE_KEYS, useApp} from '../context/AppContext';
 import {VERIFIED_UPC_CATALOG} from '../data/upcCatalog';
 import {buildProductQrUrl} from '../utils/productQr';
 
-type CollectionKey =
+type CollectionId =
   | 'verified_products'
   | 'upc_qr_mappings'
   | 'cached_and_user_products'
   | 'scan_history'
   | 'saved_products'
   | 'comparison_history'
+  | 'receipt_history'
   | 'user_preferences';
 
-type ViewMode = 'table' | 'json' | 'schema';
+type WorkspaceTab = 'documents' | 'schema' | 'storage';
+type DocViewMode = 'tree' | 'json' | 'table';
 
-interface SchemaField {
-  field: string;
-  type: string;
-  key?: string;
-  notes: string;
-}
+type JsonDoc = Record<string, unknown>;
 
-interface CollectionDef {
-  id: CollectionKey;
-  storageSource: string;
+interface CollectionMeta {
+  id: CollectionId;
+  db: string;
+  storageEngine: 'bundled-json' | 'localStorage' | 'derived-runtime';
   storageKey?: string;
-  columns: string[];
-  schema: SchemaField[];
-  records: Record<string, unknown>[];
+  storageDesc: string;
+  readOnly: boolean;
+  primaryKey: string;
+  defaultColumns: string[];
+  sampleQueries: {label: string; query: string}[];
+  documents: JsonDoc[];
 }
+
+interface InferredFieldSchema {
+  path: string;
+  types: {type: string; count: number; pct: number}[];
+  presentCount: number;
+  presentPct: number;
+  samples: string[];
+}
+
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
+const PAGE_SIZE = 20;
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -51,13 +75,408 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-function cellPreview(val: unknown): string {
-  if (val === null || val === undefined) return 'null';
-  if (typeof val === 'string') return val.length > 52 ? `${val.slice(0, 52)}…` : val;
+function detectBsonType(value: unknown): string {
+  if (value === null) return 'Null';
+  if (value === undefined) return 'Undefined';
+  if (Array.isArray(value)) return 'Array';
+  if (typeof value === 'boolean') return 'Boolean';
+  if (typeof value === 'number') return Number.isInteger(value) ? 'Int32' : 'Double';
+  if (typeof value === 'string') {
+    if (ISO_DATE_RE.test(value)) return 'Date';
+    return 'String';
+  }
+  if (typeof value === 'object') return 'Object';
+  return typeof value;
+}
+
+function getNestedValue(doc: JsonDoc, dotPath: string): unknown {
+  const parts = dotPath.split('.');
+  let current: unknown = doc;
+  for (const part of parts) {
+    if (current === null || current === undefined || typeof current !== 'object') {
+      return undefined;
+    }
+    current = (current as Record<string, unknown>)[part];
+  }
+  return current;
+}
+
+function matchesMongoOperator(fieldVal: unknown, condition: unknown): boolean {
+  if (
+    condition !== null &&
+    typeof condition === 'object' &&
+    !Array.isArray(condition)
+  ) {
+    const ops = Object.entries(condition as Record<string, unknown>);
+    if (ops.some(([k]) => k.startsWith('$'))) {
+      return ops.every(([op, target]) => {
+        switch (op) {
+          case '$eq':
+            return fieldVal === target;
+          case '$ne':
+            return fieldVal !== target;
+          case '$gt':
+            return typeof fieldVal === 'number' && typeof target === 'number' && fieldVal > target;
+          case '$gte':
+            return typeof fieldVal === 'number' && typeof target === 'number' && fieldVal >= target;
+          case '$lt':
+            return typeof fieldVal === 'number' && typeof target === 'number' && fieldVal < target;
+          case '$lte':
+            return typeof fieldVal === 'number' && typeof target === 'number' && fieldVal <= target;
+          case '$in':
+            return Array.isArray(target) && target.includes(fieldVal);
+          case '$nin':
+            return Array.isArray(target) && !target.includes(fieldVal);
+          case '$exists':
+            return Boolean(target) ? fieldVal !== undefined : fieldVal === undefined;
+          case '$regex': {
+            if (typeof fieldVal !== 'string' || typeof target !== 'string') return false;
+            try {
+              return new RegExp(target, 'i').test(fieldVal);
+            } catch {
+              return fieldVal.toLowerCase().includes(target.toLowerCase());
+            }
+          }
+          default:
+            return false;
+        }
+      });
+    }
+  }
+
+  if (Array.isArray(fieldVal)) {
+    return fieldVal.includes(condition);
+  }
+  if (typeof fieldVal === 'string' && typeof condition === 'string') {
+    return fieldVal.toLowerCase() === condition.toLowerCase();
+  }
+  return fieldVal === condition;
+}
+
+function evaluateQuery(
+  docs: JsonDoc[],
+  rawQuery: string,
+): {results: JsonDoc[]; error: string | null; mode: 'all' | 'json' | 'text'} {
+  const trimmed = rawQuery.trim();
+  if (!trimmed || trimmed === '{}') {
+    return {results: docs, error: null, mode: 'all'};
+  }
+
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as unknown;
+      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return {results: docs, error: 'Filter must be a JSON object, e.g. { "category": "Cereals" }', mode: 'json'};
+      }
+      const entries = Object.entries(parsed as Record<string, unknown>);
+      const filtered = docs.filter((doc) =>
+        entries.every(([path, cond]) => matchesMongoOperator(getNestedValue(doc, path), cond)),
+      );
+      return {results: filtered, error: null, mode: 'json'};
+    } catch (err) {
+      return {
+        results: docs,
+        error: `Invalid JSON filter: ${err instanceof Error ? err.message : 'syntax error'}`,
+        mode: 'json',
+      };
+    }
+  }
+
+  const needle = trimmed.toLowerCase();
+  const filtered = docs.filter((doc) => JSON.stringify(doc).toLowerCase().includes(needle));
+  return {results: filtered, error: null, mode: 'text'};
+}
+
+function analyzeCollectionSchema(docs: JsonDoc[]): InferredFieldSchema[] {
+  if (docs.length === 0) return [];
+  const fieldStats = new Map<
+    string,
+    {present: number; typeCounts: Map<string, number>; samples: Set<string>}
+  >();
+
+  const recordField = (path: string, val: unknown) => {
+    let entry = fieldStats.get(path);
+    if (!entry) {
+      entry = {present: 0, typeCounts: new Map(), samples: new Set()};
+      fieldStats.set(path, entry);
+    }
+    entry.present += 1;
+    const bsonType = detectBsonType(val);
+    entry.typeCounts.set(bsonType, (entry.typeCounts.get(bsonType) ?? 0) + 1);
+    if (entry.samples.size < 4 && val !== null && val !== undefined) {
+      if (typeof val === 'string') {
+        entry.samples.add(val.length > 36 ? `"${val.slice(0, 36)}…"` : `"${val}"`);
+      } else if (typeof val === 'number' || typeof val === 'boolean') {
+        entry.samples.add(String(val));
+      } else if (Array.isArray(val)) {
+        entry.samples.add(`Array(${val.length})`);
+      } else if (typeof val === 'object') {
+        entry.samples.add(`Object(${Object.keys(val).length} keys)`);
+      }
+    }
+
+    if (val !== null && typeof val === 'object' && !Array.isArray(val)) {
+      for (const [childKey, childVal] of Object.entries(val as Record<string, unknown>)) {
+        recordField(`${path}.${childKey}`, childVal);
+      }
+    }
+  };
+
+  for (const doc of docs) {
+    for (const [k, v] of Object.entries(doc)) {
+      recordField(k, v);
+    }
+  }
+
+  const total = docs.length;
+  return Array.from(fieldStats.entries()).map(([path, info]) => {
+    const types = Array.from(info.typeCounts.entries())
+      .map(([type, count]) => ({
+        type,
+        count,
+        pct: Math.round((count / info.present) * 100),
+      }))
+      .sort((a, b) => b.count - a.count);
+
+    return {
+      path,
+      types,
+      presentCount: info.present,
+      presentPct: Math.round((info.present / total) * 100),
+      samples: Array.from(info.samples),
+    };
+  });
+}
+
+function previewScalar(val: unknown): string {
+  if (val === null) return 'null';
+  if (val === undefined) return '—';
+  if (typeof val === 'string') return val.length > 42 ? `${val.slice(0, 42)}…` : val;
   if (typeof val === 'number' || typeof val === 'boolean') return String(val);
   if (Array.isArray(val)) return `[${val.length} items]`;
-  return JSON.stringify(val).slice(0, 52);
+  return `{${Object.keys(val as object).length} fields}`;
 }
+
+interface BsonNodeProps {
+  fieldKey: string;
+  value: unknown;
+  depth: number;
+  defaultExpanded?: boolean;
+  forceSignal?: {mode: 'expand' | 'collapse'; seq: number};
+}
+
+const BsonFieldNode: React.FC<BsonNodeProps> = ({
+  fieldKey,
+  value,
+  depth,
+  defaultExpanded = false,
+  forceSignal,
+}) => {
+  const bsonType = detectBsonType(value);
+  const isExpandable =
+    (bsonType === 'Object' && Object.keys(value as object).length > 0) ||
+    (bsonType === 'Array' && (value as unknown[]).length > 0);
+
+  const [expanded, setExpanded] = useState(defaultExpanded);
+  const [lastSeq, setLastSeq] = useState(forceSignal?.seq ?? 0);
+
+  if (forceSignal && forceSignal.seq !== lastSeq) {
+    setLastSeq(forceSignal.seq);
+    if (isExpandable) {
+      setExpanded(forceSignal.mode === 'expand');
+    }
+  }
+
+  const renderValue = () => {
+    if (bsonType === 'Null') {
+      return <span className="text-[#8B949E] italic">null</span>;
+    }
+    if (bsonType === 'Boolean') {
+      return <span className="text-[#D2A8FF]">{String(value)}</span>;
+    }
+    if (bsonType === 'Int32' || bsonType === 'Double') {
+      return <span className="text-[#6CB6FF]">{String(value)}</span>;
+    }
+    if (bsonType === 'Date') {
+      return (
+        <span className="text-[#F0B429]">
+          ISODate(&quot;{String(value)}&quot;)
+        </span>
+      );
+    }
+    if (bsonType === 'String') {
+      const str = String(value);
+      return (
+        <span className="text-[#79E4A6] break-all">
+          &quot;{str}&quot;
+        </span>
+      );
+    }
+    if (bsonType === 'Array') {
+      const arr = value as unknown[];
+      return (
+        <span className="text-[#9FB1BC]">
+          Array ({arr.length})
+        </span>
+      );
+    }
+    if (bsonType === 'Object') {
+      const keys = Object.keys(value as object);
+      return (
+        <span className="text-[#9FB1BC]">
+          Object ({keys.length} {keys.length === 1 ? 'field' : 'fields'})
+        </span>
+      );
+    }
+    return <span className="text-[#C1C7C6]">{String(value)}</span>;
+  };
+
+  const childEntries: [string, unknown][] = isExpandable
+    ? Array.isArray(value)
+      ? value.map((item, idx) => [String(idx), item])
+      : Object.entries(value as Record<string, unknown>)
+    : [];
+
+  return (
+    <div className="font-mono text-[12px] leading-[1.65]">
+      <div
+        className="group flex items-start gap-1.5 rounded px-1.5 py-[1px] hover:bg-[#1E2F39]"
+        style={{paddingLeft: `${depth * 16 + 4}px`}}
+      >
+        {isExpandable ? (
+          <button
+            type="button"
+            onClick={() => setExpanded((e) => !e)}
+            aria-label={expanded ? `Collapse ${fieldKey}` : `Expand ${fieldKey}`}
+            className="mt-[3px] flex h-4 w-4 shrink-0 items-center justify-center rounded text-[#889397] hover:bg-[#2A3A44] hover:text-[#E8EDEB] cursor-pointer"
+          >
+            {expanded ? (
+              <ChevronDown className="h-3.5 w-3.5" />
+            ) : (
+              <ChevronRight className="h-3.5 w-3.5" />
+            )}
+          </button>
+        ) : (
+          <span className="w-4 shrink-0" />
+        )}
+
+        <div className="min-w-0 flex-1 flex flex-wrap items-baseline gap-x-1.5">
+          <span
+            className={
+              fieldKey === '_id'
+                ? 'font-semibold text-[#F0B429]'
+                : 'font-medium text-[#E8EDEB]'
+            }
+          >
+            {fieldKey}
+          </span>
+          <span className="text-[#5C6C75]">:</span>
+          {renderValue()}
+        </div>
+
+        <span className="ml-2 hidden shrink-0 rounded bg-[#1C2A32] px-1.5 py-[1px] text-[10px] font-medium text-[#7C8E97] opacity-0 transition-opacity group-hover:opacity-100 sm:inline-block">
+          {bsonType}
+        </span>
+      </div>
+
+      {isExpandable && expanded && (
+        <div className="border-l border-[#23333D] ml-[12px]">
+          {childEntries.map(([childKey, childVal]) => (
+            <BsonFieldNode
+              key={childKey}
+              fieldKey={childKey}
+              value={childVal}
+              depth={depth + 1}
+              defaultExpanded={false}
+              forceSignal={forceSignal}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
+const DocumentCard: React.FC<{
+  doc: JsonDoc;
+  index: number;
+  globalExpand: {mode: 'expand' | 'collapse'; seq: number};
+}> = ({doc, index, globalExpand}) => {
+  const [copied, setCopied] = useState(false);
+  const [localSignal, setLocalSignal] = useState<{mode: 'expand' | 'collapse'; seq: number}>(
+    globalExpand,
+  );
+  const [seenGlobalSeq, setSeenGlobalSeq] = useState(globalExpand.seq);
+
+  if (globalExpand.seq !== seenGlobalSeq) {
+    setSeenGlobalSeq(globalExpand.seq);
+    setLocalSignal(globalExpand);
+  }
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(doc, null, 2));
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  const docSize = useMemo(() => new Blob([JSON.stringify(doc)]).size, [doc]);
+
+  return (
+    <article className="rounded-md border border-[#2A3A44] bg-[#111D24] transition-colors hover:border-[#3D5260]">
+      <div className="flex items-center justify-between gap-2 border-b border-[#1E2E37] bg-[#15232B] px-3 py-1.5">
+        <div className="flex items-center gap-2 font-mono text-[11px] text-[#889397]">
+          <span className="text-[#5C6C75]">#{index + 1}</span>
+          <span className="text-[#F0B429] truncate max-w-[240px]">
+            _id: &quot;{String(doc._id ?? index)}&quot;
+          </span>
+          <span className="hidden text-[#5C6C75] sm:inline">·</span>
+          <span className="hidden text-[#7C8E97] sm:inline">{formatBytes(docSize)}</span>
+        </div>
+
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() =>
+              setLocalSignal((prev) => ({
+                mode: prev.mode === 'expand' ? 'collapse' : 'expand',
+                seq: prev.seq + 1,
+              }))
+            }
+            className="rounded px-2 py-0.5 font-mono text-[11px] text-[#9FB1BC] hover:bg-[#233540] hover:text-[#E8EDEB] cursor-pointer"
+          >
+            {localSignal.mode === 'expand' ? 'Collapse' : 'Expand'}
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleCopy()}
+            title="Copy document JSON"
+            className="inline-flex items-center gap-1 rounded px-2 py-0.5 font-mono text-[11px] text-[#9FB1BC] hover:bg-[#233540] hover:text-[#00ED64] cursor-pointer"
+          >
+            {copied ? <Check className="h-3 w-3 text-[#00ED64]" /> : <Copy className="h-3 w-3" />}
+            <span>{copied ? 'Copied' : 'Copy'}</span>
+          </button>
+        </div>
+      </div>
+
+      <div className="p-2.5">
+        {Object.entries(doc).map(([key, val]) => (
+          <BsonFieldNode
+            key={key}
+            fieldKey={key}
+            value={val}
+            depth={0}
+            defaultExpanded={false}
+            forceSignal={localSignal}
+          />
+        ))}
+      </div>
+    </article>
+  );
+};
 
 export const DataExplorerPage: React.FC = () => {
   const {
@@ -69,526 +488,1333 @@ export const DataExplorerPage: React.FC = () => {
     comparisonHistory,
     receiptHistory,
     getProduct,
-    t,
   } = useApp();
 
-  const [selectedCollection, setSelectedCollection] = useState<CollectionKey>('verified_products');
-  const [viewMode, setViewMode] = useState<ViewMode>('table');
-  const [query, setQuery] = useState('');
-  const [copiedJson, setCopiedJson] = useState(false);
-  const [inspectedRecord, setInspectedRecord] = useState<Record<string, unknown> | null>(null);
+  const [selectedColId, setSelectedColId] = useState<CollectionId>('verified_products');
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('documents');
+  const [docView, setDocView] = useState<DocViewMode>('tree');
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [dbExpanded, setDbExpanded] = useState(true);
+  const [colFilter, setColFilter] = useState('');
 
-  const storageBytes = useMemo(() => {
-    let total = 0;
-    try {
-      for (const key of Object.values(STORAGE_KEYS)) {
-        const raw = localStorage.getItem(key);
-        if (raw) {
-          total += new Blob([key, raw]).size;
+  // Query / sort / pagination state
+  const [queryDraft, setQueryDraft] = useState('');
+  const [appliedQuery, setAppliedQuery] = useState('');
+  const [sortField, setSortField] = useState<string>('');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+  const [page, setPage] = useState(1);
+  const [expandSignal, setExpandSignal] = useState<{mode: 'expand' | 'collapse'; seq: number}>({
+    mode: 'collapse',
+    seq: 0,
+  });
+  const [refreshTick, setRefreshTick] = useState(0);
+  const [copiedExport, setCopiedExport] = useState(false);
+  const [selectedTableDoc, setSelectedTableDoc] = useState<JsonDoc | null>(null);
+
+  // Measure actual browser localStorage entries
+  const storageSnapshot = useMemo(() => {
+    const entries: {
+      key: string;
+      present: boolean;
+      bytes: number;
+      itemCount: string;
+      preview: string;
+    }[] = [];
+    let totalBytes = 0;
+
+    for (const key of Object.values(STORAGE_KEYS)) {
+      let raw: string | null = null;
+      try {
+        raw = localStorage.getItem(key);
+      } catch {
+        raw = null;
+      }
+      const bytes = raw ? new Blob([key, raw]).size : 0;
+      totalBytes += bytes;
+      let itemCount = '0';
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw) as unknown;
+          if (Array.isArray(parsed)) itemCount = `${parsed.length} items`;
+          else if (parsed && typeof parsed === 'object') {
+            itemCount = `${Object.keys(parsed).length} keys`;
+          } else {
+            itemCount = '1 value';
+          }
+        } catch {
+          itemCount = 'raw string';
         }
       }
-    } catch {
-      // ignore
+      entries.push({
+        key,
+        present: raw !== null,
+        bytes,
+        itemCount,
+        preview: raw ? raw.slice(0, 96) + (raw.length > 96 ? '…' : '') : 'null',
+      });
     }
-    return total;
-  }, [preferences, cachedProducts, scanHistory, savedIds, loggedTodayIds, comparisonHistory, receiptHistory]);
 
-  const collections: CollectionDef[] = useMemo(() => {
-    const verifiedRecords = VERIFIED_UPC_CATALOG.map((p) => ({
+    const bundledBytes = new Blob([JSON.stringify(VERIFIED_UPC_CATALOG)]).size;
+    return {entries, totalLocalStorageBytes: totalBytes, bundledBytes};
+  }, [
+    preferences,
+    cachedProducts,
+    scanHistory,
+    savedIds,
+    loggedTodayIds,
+    comparisonHistory,
+    receiptHistory,
+    refreshTick,
+  ]);
+
+  // Build real, accurate collections directly from app state & bundled dataset
+  const collections: CollectionMeta[] = useMemo(() => {
+    const verifiedDocs: JsonDoc[] = VERIFIED_UPC_CATALOG.map((p) => ({
+      _id: p.barcode,
       barcode: p.barcode,
       name: p.name,
       brand: p.brand,
       category: p.category,
       unitType: p.unitType,
-      calories: p.per100.calories,
-      sugar: p.per100.sugar,
-      protein: p.per100.protein,
-      salt: p.per100.salt,
+      serving: {
+        label: p.servingLabel,
+        grams: p.servingGrams,
+      },
+      per100: {...p.per100},
+      perServing: {...p.perServing},
+      dietaryTags: [...p.dietaryTags],
+      allergens: [...p.allergens],
+      ingredientsText: p.ingredientsText,
+      verificationStatus: p.verificationStatus,
       dataSource: p.dataSource,
+      sourceUrl: p.sourceUrl ?? null,
     }));
 
-    const qrMappingRecords = VERIFIED_UPC_CATALOG.map((p) => ({
+    const qrDocs: JsonDoc[] = VERIFIED_UPC_CATALOG.map((p) => ({
+      _id: `qr:${p.barcode}`,
       barcode: p.barcode,
       productName: p.name,
       brand: p.brand,
-      qrPayload: buildProductQrUrl(p.barcode),
-      route: `/product/${p.barcode}`,
+      category: p.category,
+      qr: {
+        payloadUrl: buildProductQrUrl(p.barcode),
+        route: `/product/${encodeURIComponent(p.barcode)}`,
+        encoding: 'QR-M (UTF-8 URL)',
+        generator: 'qrcode (client-side)',
+      },
     }));
 
-    const cachedRecords = Object.values(cachedProducts).map((p) => ({
+    const cachedDocs: JsonDoc[] = Object.values(cachedProducts).map((p) => ({
+      _id: p.barcode,
       barcode: p.barcode,
       name: p.name,
       brand: p.brand,
       category: p.category,
-      dataSource: p.dataSource,
+      unitType: p.unitType,
+      per100: {...p.per100},
+      perServing: {...p.perServing},
+      dietaryTags: [...p.dietaryTags],
+      allergens: [...p.allergens],
+      ingredientsText: p.ingredientsText,
       verificationStatus: p.verificationStatus,
+      dataSource: p.dataSource,
     }));
 
-    const scanRecords = scanHistory.map((s) => ({
-      id: s.id,
+    const scanDocs: JsonDoc[] = scanHistory.map((s) => ({
+      _id: s.id,
+      productId: s.productId,
       barcode: s.barcode,
       productName: s.productName,
       method: s.method,
       scannedAt: s.scannedAt,
     }));
 
-    const savedRecords = savedIds.map((id) => {
+    const savedDocs: JsonDoc[] = savedIds.map((id) => {
       const prod = getProduct(id);
       return {
-        productId: id,
+        _id: id,
         barcode: prod?.barcode ?? id,
-        name: prod?.name ?? 'Unknown',
-        brand: prod?.brand ?? '—',
-        category: prod?.category ?? '—',
+        resolved: Boolean(prod),
+        product: prod
+          ? {
+              name: prod.name,
+              brand: prod.brand,
+              category: prod.category,
+              caloriesPer100: prod.per100.calories,
+              sugarPer100: prod.per100.sugar,
+            }
+          : null,
       };
     });
 
-    const comparisonRecords = comparisonHistory.map((c) => {
+    const comparisonDocs: JsonDoc[] = comparisonHistory.map((c) => {
       const prodA = getProduct(c.productAId);
       const prodB = getProduct(c.productBId);
       return {
-        id: c.id,
-        productAId: c.productAId,
-        productAName: prodA?.name ?? c.productAId,
-        productBId: c.productBId,
-        productBName: prodB?.name ?? c.productBId,
+        _id: c.id,
         comparedAt: c.comparedAt,
+        productA: {
+          barcode: c.productAId,
+          name: prodA?.name ?? null,
+          sugarPer100: prodA?.per100.sugar ?? null,
+        },
+        productB: {
+          barcode: c.productBId,
+          name: prodB?.name ?? null,
+          sugarPer100: prodB?.per100.sugar ?? null,
+        },
       };
     });
 
-    const prefRecords = [
+    const receiptDocs: JsonDoc[] = receiptHistory.map((r) => ({
+      _id: r.id,
+      storeName: r.storeName,
+      dateLabel: r.dateLabel,
+      analyzedAt: r.analyzedAt,
+      isSimulatedOcr: r.isSimulatedOcr,
+      totalUsd: r.totalUsd,
+      items: r.items.map((item) => ({...item})),
+    }));
+
+    const prefDocs: JsonDoc[] = [
       {
-        storageKey: STORAGE_KEYS.PREFS,
+        _id: STORAGE_KEYS.PREFS,
         displayName: preferences.displayName,
+        avatarId: preferences.avatarId,
+        onboardingComplete: preferences.onboardingComplete,
         language: preferences.language,
         theme: preferences.theme,
-        dietaryPreferences: preferences.dietaryPreferences,
-        largeText: preferences.largeText,
-        reducedMotion: preferences.reducedMotion,
-        highContrast: preferences.highContrast,
-        loggedTodayCount: loggedTodayIds.length,
-        receiptsCount: receiptHistory.length,
+        accessibility: {
+          largeText: preferences.largeText,
+          reducedMotion: preferences.reducedMotion,
+          highContrast: preferences.highContrast,
+        },
+        dietaryPreferences: [...preferences.dietaryPreferences],
+        loggedTodayIds: [...loggedTodayIds],
       },
     ];
 
     return [
       {
         id: 'verified_products',
-        storageSource: 'Bundled Open Food Facts JSON (Read-Only)',
-        columns: ['barcode', 'name', 'brand', 'category', 'calories', 'sugar'],
-        schema: [
-          {field: 'barcode', type: 'string', key: 'PRIMARY', notes: 'Exact GS1 UPC/EAN string with leading zeros'},
-          {field: 'name', type: 'string', notes: 'Original retail product name'},
-          {field: 'brand', type: 'string', notes: 'Manufacturer or brand label'},
-          {field: 'category', type: 'ProductCategory', notes: 'Normalized category'},
-          {field: 'unitType', type: 'g | ml', notes: 'Solid or liquid nutrition unit'},
-          {field: 'calories', type: 'number | null', notes: 'Calories per 100g/ml'},
-          {field: 'sugar', type: 'number | null', notes: 'Sugar (g) per 100g/ml'},
-          {field: 'protein', type: 'number | null', notes: 'Protein (g) per 100g/ml'},
-          {field: 'salt', type: 'number | null', notes: 'Salt (g) per 100g/ml'},
-          {field: 'dataSource', type: 'string', notes: 'Verification dataset origin'},
+        db: 'foodscan_prototype',
+        storageEngine: 'bundled-json',
+        storageDesc: 'Static Open Food Facts dataset (src/data/upcCatalog.ts)',
+        readOnly: true,
+        primaryKey: '_id (barcode)',
+        defaultColumns: ['_id', 'name', 'brand', 'category', 'per100.calories', 'per100.sugar'],
+        sampleQueries: [
+          {label: 'Cereals', query: '{ "category": "Cereals" }'},
+          {label: 'Low Sugar (≤5g)', query: '{ "per100.sugar": { "$lte": 5 } }'},
+          {label: 'High Protein (≥10g)', query: '{ "per100.protein": { "$gte": 10 } }'},
+          {label: 'Cheerios UPC', query: '{ "barcode": "0016000170032" }'},
         ],
-        records: verifiedRecords,
+        documents: verifiedDocs,
       },
       {
         id: 'upc_qr_mappings',
-        storageSource: 'Dynamic Client QR Generator (qrcode)',
-        columns: ['barcode', 'productName', 'brand', 'qrPayload'],
-        schema: [
-          {field: 'barcode', type: 'string', key: 'FOREIGN -> verified_products.barcode', notes: 'Existing product UPC'},
-          {field: 'productName', type: 'string', notes: 'Linked product name'},
-          {field: 'brand', type: 'string', notes: 'Product brand'},
-          {field: 'qrPayload', type: 'string (URL)', notes: 'Exact scannable URL encoded into QR'},
-          {field: 'route', type: 'string', notes: 'Target SPA detail route'},
+        db: 'foodscan_prototype',
+        storageEngine: 'derived-runtime',
+        storageDesc: 'Deterministic UPC → QR URL index built from verified_products',
+        readOnly: true,
+        primaryKey: '_id (qr:barcode)',
+        defaultColumns: ['barcode', 'productName', 'brand', 'qr.route', 'qr.payloadUrl'],
+        sampleQueries: [
+          {label: 'Beverages QR', query: '{ "category": "Beverages" }'},
+          {label: 'Oreo QR', query: '{ "barcode": "0044000060237" }'},
         ],
-        records: qrMappingRecords,
+        documents: qrDocs,
       },
       {
         id: 'cached_and_user_products',
-        storageSource: 'Browser localStorage',
+        db: 'foodscan_prototype',
+        storageEngine: 'localStorage',
         storageKey: STORAGE_KEYS.CACHED_PRODUCTS,
-        columns: ['barcode', 'name', 'brand', 'category', 'verificationStatus'],
-        schema: [
-          {field: 'barcode', type: 'string', key: 'PRIMARY', notes: 'Barcode key in localStorage map'},
-          {field: 'name', type: 'string', notes: 'Product name'},
-          {field: 'brand', type: 'string', notes: 'Brand name'},
-          {field: 'category', type: 'ProductCategory', notes: 'Assigned category'},
-          {field: 'dataSource', type: 'string', notes: 'Origin of cached record'},
-          {field: 'verificationStatus', type: 'verified | user_submitted | unverified', notes: 'Verification state'},
+        storageDesc: 'Live API lookups & user-submitted products stored in browser localStorage',
+        readOnly: false,
+        primaryKey: '_id (barcode)',
+        defaultColumns: ['_id', 'name', 'brand', 'category', 'verificationStatus'],
+        sampleQueries: [
+          {label: 'User Submitted', query: '{ "verificationStatus": "user_submitted" }'},
+          {label: 'Verified Cache', query: '{ "verificationStatus": "verified" }'},
         ],
-        records: cachedRecords,
+        documents: cachedDocs,
       },
       {
         id: 'scan_history',
-        storageSource: 'Browser localStorage',
+        db: 'foodscan_prototype',
+        storageEngine: 'localStorage',
         storageKey: STORAGE_KEYS.SCANS,
-        columns: ['barcode', 'productName', 'method', 'scannedAt'],
-        schema: [
-          {field: 'id', type: 'string', key: 'PRIMARY', notes: 'Unique scan entry ID'},
-          {field: 'barcode', type: 'string', key: 'INDEX', notes: 'Scanned UPC/EAN'},
-          {field: 'productName', type: 'string', notes: 'Display name at scan time'},
-          {field: 'method', type: 'barcode | qr | manual-upc | search | directory', notes: 'How item was opened'},
-          {field: 'scannedAt', type: 'ISO-8601 string', notes: 'Timestamp of scan'},
+        storageDesc: 'Recent barcode, QR, manual, and search scan events',
+        readOnly: false,
+        primaryKey: '_id (scan id)',
+        defaultColumns: ['_id', 'barcode', 'productName', 'method', 'scannedAt'],
+        sampleQueries: [
+          {label: 'QR Scans', query: '{ "method": "qr" }'},
+          {label: 'Barcode Scans', query: '{ "method": "barcode" }'},
         ],
-        records: scanRecords,
+        documents: scanDocs,
       },
       {
         id: 'saved_products',
-        storageSource: 'Browser localStorage',
+        db: 'foodscan_prototype',
+        storageEngine: 'localStorage',
         storageKey: STORAGE_KEYS.SAVED,
-        columns: ['barcode', 'name', 'brand', 'category'],
-        schema: [
-          {field: 'productId', type: 'string', key: 'PRIMARY', notes: 'Saved product UPC/ID'},
-          {field: 'barcode', type: 'string', notes: 'Resolved UPC code'},
-          {field: 'name', type: 'string', notes: 'Resolved product name'},
-          {field: 'brand', type: 'string', notes: 'Resolved brand'},
-          {field: 'category', type: 'string', notes: 'Resolved category'},
-        ],
-        records: savedRecords,
+        storageDesc: 'Bookmarked product UPC IDs resolved against local catalog',
+        readOnly: false,
+        primaryKey: '_id (barcode)',
+        defaultColumns: ['_id', 'product.name', 'product.brand', 'product.category', 'resolved'],
+        sampleQueries: [{label: 'Resolved Only', query: '{ "resolved": true }'}],
+        documents: savedDocs,
       },
       {
         id: 'comparison_history',
-        storageSource: 'Browser localStorage',
+        db: 'foodscan_prototype',
+        storageEngine: 'localStorage',
         storageKey: STORAGE_KEYS.COMPARISONS,
-        columns: ['productAName', 'productBName', 'comparedAt'],
-        schema: [
-          {field: 'id', type: 'string', key: 'PRIMARY', notes: 'Comparison entry ID'},
-          {field: 'productAId', type: 'string', notes: 'First product barcode'},
-          {field: 'productAName', type: 'string', notes: 'First product name'},
-          {field: 'productBId', type: 'string', notes: 'Second product barcode'},
-          {field: 'productBName', type: 'string', notes: 'Second product name'},
-          {field: 'comparedAt', type: 'ISO-8601 string', notes: 'Timestamp'},
-        ],
-        records: comparisonRecords,
+        storageDesc: 'Side-by-side product matchup history',
+        readOnly: false,
+        primaryKey: '_id (comparison id)',
+        defaultColumns: ['_id', 'productA.name', 'productB.name', 'comparedAt'],
+        sampleQueries: [],
+        documents: comparisonDocs,
+      },
+      {
+        id: 'receipt_history',
+        db: 'foodscan_prototype',
+        storageEngine: 'localStorage',
+        storageKey: STORAGE_KEYS.RECEIPTS,
+        storageDesc: 'Simulated OCR receipt summaries stored locally',
+        readOnly: false,
+        primaryKey: '_id (receipt id)',
+        defaultColumns: ['_id', 'storeName', 'dateLabel', 'totalUsd', 'isSimulatedOcr'],
+        sampleQueries: [],
+        documents: receiptDocs,
       },
       {
         id: 'user_preferences',
-        storageSource: 'Browser localStorage',
+        db: 'foodscan_prototype',
+        storageEngine: 'localStorage',
         storageKey: STORAGE_KEYS.PREFS,
-        columns: ['displayName', 'language', 'theme', 'dietaryPreferences', 'loggedTodayCount'],
-        schema: [
-          {field: 'displayName', type: 'string', notes: 'User display name'},
-          {field: 'language', type: 'LanguageCode (12 locales)', notes: 'Active UI language code'},
-          {field: 'theme', type: 'light | dark | system', notes: 'Color mode'},
-          {field: 'dietaryPreferences', type: 'DietaryTag[]', notes: 'Active dietary filters'},
-          {field: 'largeText', type: 'boolean', notes: 'Accessibility scale toggle'},
-          {field: 'reducedMotion', type: 'boolean', notes: 'Animation toggle'},
-          {field: 'highContrast', type: 'boolean', notes: 'Border contrast toggle'},
-        ],
-        records: prefRecords,
+        storageDesc: 'Active user profile, language, theme, accessibility, and today log',
+        readOnly: false,
+        primaryKey: '_id (storage key)',
+        defaultColumns: ['displayName', 'language', 'theme', 'onboardingComplete'],
+        sampleQueries: [],
+        documents: prefDocs,
       },
     ];
-  }, [preferences, cachedProducts, scanHistory, savedIds, loggedTodayIds, comparisonHistory, receiptHistory, getProduct]);
+  }, [
+    preferences,
+    cachedProducts,
+    scanHistory,
+    savedIds,
+    loggedTodayIds,
+    comparisonHistory,
+    receiptHistory,
+    getProduct,
+    refreshTick,
+  ]);
 
-  const activeCol = collections.find((c) => c.id === selectedCollection) ?? collections[0];
-  const totalRecords = useMemo(
-    () => collections.reduce((sum, c) => sum + c.records.length, 0),
+  const activeCollection =
+    collections.find((c) => c.id === selectedColId) ?? collections[0];
+
+  const totalDocumentCount = useMemo(
+    () => collections.reduce((sum, c) => sum + c.documents.length, 0),
     [collections],
   );
 
-  const filteredRecords = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return activeCol.records;
-    return activeCol.records.filter((rec) => JSON.stringify(rec).toLowerCase().includes(q));
-  }, [activeCol, query]);
+  const visibleCollections = useMemo(() => {
+    const q = colFilter.trim().toLowerCase();
+    if (!q) return collections;
+    return collections.filter((c) => c.id.toLowerCase().includes(q));
+  }, [collections, colFilter]);
 
-  const handleCopyJson = async () => {
+  const queryEval = useMemo(
+    () => evaluateQuery(activeCollection.documents, appliedQuery),
+    [activeCollection.documents, appliedQuery],
+  );
+
+  const sortedDocuments = useMemo(() => {
+    const list = [...queryEval.results];
+    if (!sortField) return list;
+    list.sort((a, b) => {
+      const av = getNestedValue(a, sortField);
+      const bv = getNestedValue(b, sortField);
+      if (av === bv) return 0;
+      if (av === null || av === undefined) return 1;
+      if (bv === null || bv === undefined) return -1;
+      if (typeof av === 'number' && typeof bv === 'number') {
+        return sortDir === 'asc' ? av - bv : bv - av;
+      }
+      const cmp = String(av).localeCompare(String(bv));
+      return sortDir === 'asc' ? cmp : -cmp;
+    });
+    return list;
+  }, [queryEval.results, sortField, sortDir]);
+
+  const totalPages = Math.max(1, Math.ceil(sortedDocuments.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pageStart = (safePage - 1) * PAGE_SIZE;
+  const pageDocs = useMemo(
+    () => sortedDocuments.slice(pageStart, pageStart + PAGE_SIZE),
+    [sortedDocuments, pageStart],
+  );
+
+  const collectionStats = useMemo(() => {
+    const rawSize = new Blob([JSON.stringify(activeCollection.documents)]).size;
+    const avgSize =
+      activeCollection.documents.length > 0
+        ? Math.round(rawSize / activeCollection.documents.length)
+        : 0;
+    return {rawSize, avgSize};
+  }, [activeCollection.documents]);
+
+  const inferredSchema = useMemo(
+    () => analyzeCollectionSchema(activeCollection.documents),
+    [activeCollection.documents],
+  );
+
+  const sortableFields = useMemo(() => {
+    const set = new Set<string>(activeCollection.defaultColumns);
+    for (const f of inferredSchema.slice(0, 14)) {
+      if (!f.types.some((t) => t.type === 'Object' || t.type === 'Array')) {
+        set.add(f.path);
+      }
+    }
+    return Array.from(set);
+  }, [activeCollection.defaultColumns, inferredSchema]);
+
+  const selectCollection = (id: CollectionId) => {
+    setSelectedColId(id);
+    setQueryDraft('');
+    setAppliedQuery('');
+    setSortField('');
+    setPage(1);
+    setSidebarOpen(false);
+    setSelectedTableDoc(null);
+  };
+
+  const handleRunQuery = (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    setAppliedQuery(queryDraft);
+    setPage(1);
+  };
+
+  const handleResetQuery = () => {
+    setQueryDraft('');
+    setAppliedQuery('');
+    setSortField('');
+    setSortDir('asc');
+    setPage(1);
+  };
+
+  const handleCopyCollectionJson = async () => {
     try {
-      await navigator.clipboard.writeText(JSON.stringify(filteredRecords, null, 2));
-      setCopiedJson(true);
-      window.setTimeout(() => setCopiedJson(false), 1800);
+      await navigator.clipboard.writeText(JSON.stringify(sortedDocuments, null, 2));
+      setCopiedExport(true);
+      window.setTimeout(() => setCopiedExport(false), 1800);
     } catch {
       // ignore
     }
   };
 
+  const handleExportJsonFile = () => {
+    const blob = new Blob([JSON.stringify(sortedDocuments, null, 2)], {
+      type: 'application/json;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `foodscan_prototype.${activeCollection.id}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <Link
-          to="/profile"
-          className="inline-flex min-h-[40px] items-center gap-1.5 text-sm font-bold hover:underline"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          <span>{t.back}</span>
-        </Link>
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#0B1519] text-[#E8EDEB] font-sans antialiased selection:bg-[#00684A] selection:text-white">
+      {/* TOP DEVELOPER WORKSPACE HEADER (MongoDB Compass / Atlas inspired) */}
+      <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-[#22343E] bg-[#001E2B] px-3 sm:px-4">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setSidebarOpen((v) => !v)}
+            aria-label="Toggle database sidebar"
+            className="flex h-8 w-8 items-center justify-center rounded border border-[#2A3E4A] bg-[#0C2634] text-[#9FB1BC] hover:text-white lg:hidden cursor-pointer"
+          >
+            <Menu className="h-4 w-4" />
+          </button>
 
-        <Link
-          to="/directory"
-          className="pop-btn inline-flex min-h-[40px] items-center gap-2 bg-[#FFE600] px-3.5 py-2 text-xs font-extrabold text-[#141414]"
-        >
-          <QrCode className="h-4 w-4" />
-          <span>{t.openDirectoryTool}</span>
-        </Link>
-      </div>
-
-      <section className="pop-card bg-[#141414] p-5 sm:p-6 text-[#FAF7F0]">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="max-w-2xl">
-            <div className="inline-flex items-center gap-2 rounded-lg border-2 border-[#38E59D] bg-[#38E59D]/15 px-3 py-1 text-xs font-extrabold text-[#38E59D]">
-              <Database className="h-3.5 w-3.5" />
-              <span>{t.explorerStoreName}</span>
-            </div>
-            <h1 className="mt-2 font-display text-2xl sm:text-3xl font-extrabold tracking-tight">
-              {t.explorerTitle}
-            </h1>
-            <p className="mt-2 text-xs leading-relaxed text-[#FAF7F0]/80">
-              {t.explorerHonestNote}
-            </p>
-          </div>
-
-          <div className="grid grid-cols-3 gap-2.5">
-            <div className="rounded-xl border-2 border-[#4A455C] bg-[#1D1B24] px-3.5 py-2.5 text-center">
-              <p className="text-[10px] font-bold text-[#FAF7F0]/65">{t.explorerCollections}</p>
-              <p className="mt-0.5 font-display text-xl font-extrabold text-[#FFE600]">
-                {collections.length}
-              </p>
-            </div>
-            <div className="rounded-xl border-2 border-[#4A455C] bg-[#1D1B24] px-3.5 py-2.5 text-center">
-              <p className="text-[10px] font-bold text-[#FAF7F0]/65">{t.explorerTotalRecords}</p>
-              <p className="mt-0.5 font-display text-xl font-extrabold text-[#38E59D]">
-                {totalRecords}
-              </p>
-            </div>
-            <div className="rounded-xl border-2 border-[#4A455C] bg-[#1D1B24] px-3.5 py-2.5 text-center">
-              <p className="text-[10px] font-bold text-[#FAF7F0]/65">{t.explorerStorageUsed}</p>
-              <p className="mt-0.5 font-display text-xl font-extrabold text-[#FF4D94]">
-                {formatBytes(storageBytes)}
+          <div className="flex items-center gap-2">
+            <span className="flex h-7 w-7 items-center justify-center rounded bg-[#00684A] text-[#00ED64]">
+              <Database className="h-4 w-4" />
+            </span>
+            <div className="leading-tight">
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-semibold tracking-tight text-white">
+                  Data Explorer
+                </span>
+                <span className="hidden rounded border border-[#00684A] bg-[#00684A]/25 px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#00ED64] sm:inline-block">
+                  LOCAL PROTOTYPE STORE
+                </span>
+              </div>
+              <p className="hidden font-mono text-[10px] text-[#889397] md:block">
+                local://browser-localStorage + bundled-json · Read/Inspect
               </p>
             </div>
           </div>
         </div>
-      </section>
 
-      {/* Main Split Workspace */}
-      <div className="grid gap-6 lg:grid-cols-12">
-        {/* Collections List */}
-        <aside className="pop-card bg-white dark:bg-[#1D1B24] p-4 lg:col-span-4 space-y-2">
-          <p className="px-2 text-xs font-extrabold text-[#141414]/60 dark:text-[#FAF7F0]/60">
-            {t.explorerCollections}
-          </p>
-          {collections.map((col) => {
-            const active = col.id === activeCol.id;
-            return (
-              <button
-                key={col.id}
-                type="button"
-                onClick={() => {
-                  setSelectedCollection(col.id);
-                  setQuery('');
-                }}
-                className={`flex w-full items-center justify-between gap-2 rounded-xl border-2 px-3 py-2.5 text-left transition-all cursor-pointer ${
-                  active
-                    ? 'border-[#141414] bg-[#FFE600] text-[#141414] shadow-[3px_3px_0px_#141414]'
-                    : 'border-transparent hover:border-[#141414]/30 dark:hover:border-white/20 bg-[#FAF7F0] dark:bg-[#272433]'
-                }`}
-              >
-                <div className="min-w-0">
-                  <p className="truncate font-mono text-xs font-extrabold">{col.id}</p>
-                  <p
-                    className={`truncate text-[10px] font-semibold ${
-                      active ? 'text-[#141414]/75' : 'text-[#141414]/60 dark:text-[#FAF7F0]/60'
-                    }`}
-                  >
-                    {col.storageKey ?? col.storageSource}
-                  </p>
-                </div>
-                <span
-                  className={`shrink-0 rounded-lg border-2 border-[#141414] px-2 py-0.5 font-mono text-xs font-extrabold ${
-                    active ? 'bg-white text-[#141414]' : 'bg-[#38E59D] text-[#141414]'
-                  }`}
-                >
-                  {col.records.length}
-                </span>
-              </button>
-            );
-          })}
-        </aside>
+        <div className="flex items-center gap-2">
+          <div className="hidden items-center gap-3 rounded border border-[#22343E] bg-[#0B1F2A] px-2.5 py-1 font-mono text-[11px] text-[#9FB1BC] xl:flex">
+            <span>
+              Collections: <strong className="text-[#E8EDEB]">{collections.length}</strong>
+            </span>
+            <span className="text-[#344A56]">|</span>
+            <span>
+              Docs: <strong className="text-[#00ED64]">{totalDocumentCount}</strong>
+            </span>
+            <span className="text-[#344A56]">|</span>
+            <span>
+              localStorage:{' '}
+              <strong className="text-[#6CB6FF]">
+                {formatBytes(storageSnapshot.totalLocalStorageBytes)}
+              </strong>
+            </span>
+          </div>
 
-        {/* Data Viewer */}
-        <section className="pop-card bg-white dark:bg-[#1D1B24] p-4 sm:p-5 lg:col-span-8 space-y-4 overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b-2 border-[#141414]/15 dark:border-white/10 pb-4">
-            <div>
-              <p className="font-mono text-base font-extrabold">{activeCol.id}</p>
-              <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#141414]/65 dark:text-[#FAF7F0]/65">
-                <HardDrive className="h-3.5 w-3.5" />
-                <span>
-                  {activeCol.storageSource}
-                  {activeCol.storageKey ? ` (${activeCol.storageKey})` : ''}
-                </span>
-              </p>
+          <button
+            type="button"
+            onClick={() => setRefreshTick((n) => n + 1)}
+            title="Reload snapshot from localStorage"
+            className="inline-flex h-8 items-center gap-1.5 rounded border border-[#2A3E4A] bg-[#0C2634] px-2.5 text-xs font-medium text-[#C1C7C6] hover:border-[#3D5868] hover:text-white cursor-pointer"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Refresh</span>
+          </button>
+
+          <Link
+            to="/profile"
+            className="inline-flex h-8 items-center gap-1.5 rounded border border-[#2A3E4A] bg-[#112733] px-2.5 text-xs font-medium text-[#E8EDEB] hover:border-[#00ED64]/60 hover:text-[#00ED64]"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>Exit Explorer</span>
+          </Link>
+        </div>
+      </header>
+
+      {/* MAIN SPLIT WORKSPACE */}
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        {/* Mobile Sidebar Backdrop */}
+        {sidebarOpen && (
+          <div
+            className="fixed inset-0 z-30 bg-black/60 lg:hidden"
+            onClick={() => setSidebarOpen(false)}
+          />
+        )}
+
+        {/* LEFT DATABASE & COLLECTION SIDEBAR */}
+        <aside
+          className={`fixed inset-y-12 left-0 z-40 flex w-68 shrink-0 flex-col border-r border-[#22343E] bg-[#0D1A21] transition-transform lg:static lg:inset-auto lg:translate-x-0 ${
+            sidebarOpen ? 'translate-x-0' : '-translate-x-full'
+          }`}
+        >
+          {/* Honest Storage Source Card */}
+          <div className="border-b border-[#1E2E37] p-3">
+            <div className="flex items-center justify-between">
+              <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-[#889397]">
+                <ServerOff className="h-3 w-3 text-[#F0B429]" />
+                <span>Client-Side Storage</span>
+              </span>
+              <span className="h-2 w-2 rounded-full bg-[#00ED64]" title="Local storage available" />
+            </div>
+            <p className="mt-1.5 text-[11px] leading-relaxed text-[#9FB1BC]">
+              Inspecting real browser <code className="text-[#6CB6FF]">localStorage</code> keys and
+              the bundled 120-item Open Food Facts dataset. No external MongoDB server is connected.
+            </p>
+          </div>
+
+          {/* Filter Collections Input */}
+          <div className="border-b border-[#1E2E37] p-2.5">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#6C7E87]" />
+              <input
+                type="text"
+                value={colFilter}
+                onChange={(e) => setColFilter(e.target.value)}
+                placeholder="Filter collections..."
+                className="h-8 w-full rounded border border-[#2A3A44] bg-[#081116] pl-8 pr-2.5 font-mono text-xs text-[#E8EDEB] placeholder-[#5C6C75] focus:border-[#00ED64] focus:outline-none"
+              />
+            </div>
+          </div>
+
+          {/* Database & Collection Hierarchy */}
+          <div className="flex-1 overflow-y-auto p-2">
+            <div className="mb-1 flex items-center justify-between px-1.5 py-1">
+              <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#6C7E87]">
+                Databases (1)
+              </span>
+              <span className="font-mono text-[10px] text-[#6C7E87]">
+                {collections.length} colls
+              </span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setDbExpanded((v) => !v)}
+              className="flex w-full items-center gap-1.5 rounded px-1.5 py-1.5 text-left font-mono text-xs font-semibold text-[#E8EDEB] hover:bg-[#15252E] cursor-pointer"
+            >
+              {dbExpanded ? (
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#889397]" />
+              ) : (
+                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#889397]" />
+              )}
+              <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[#00ED64]" />
+              <span className="truncate">foodscan_prototype</span>
+            </button>
+
+            {dbExpanded && (
+              <ul className="mt-0.5 space-y-0.5 pl-4">
+                {visibleCollections.map((col) => {
+                  const active = col.id === activeCollection.id;
+                  return (
+                    <li key={col.id}>
+                      <button
+                        type="button"
+                        onClick={() => selectCollection(col.id)}
+                        className={`group flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left font-mono text-[12px] transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#00684A]/35 text-[#00ED64] font-semibold border-l-2 border-[#00ED64]'
+                            : 'text-[#B8C4C2] hover:bg-[#15252E] hover:text-white border-l-2 border-transparent'
+                        }`}
+                      >
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <Layers
+                            className={`h-3.5 w-3.5 shrink-0 ${
+                              active ? 'text-[#00ED64]' : 'text-[#6C7E87] group-hover:text-[#9FB1BC]'
+                            }`}
+                          />
+                          <span className="truncate">{col.id}</span>
+                        </span>
+                        <span className="flex shrink-0 items-center gap-1.5">
+                          <span
+                            title={
+                              col.storageEngine === 'localStorage'
+                                ? `localStorage: ${col.storageKey}`
+                                : col.storageDesc
+                            }
+                            className="rounded bg-[#182831] px-1 text-[9px] uppercase text-[#7C8E97]"
+                          >
+                            {col.storageEngine === 'localStorage'
+                              ? 'LS'
+                              : col.storageEngine === 'bundled-json'
+                                ? 'JSON'
+                                : 'IDX'}
+                          </span>
+                          <span
+                            className={`min-w-[22px] text-right text-[11px] ${
+                              active ? 'text-[#00ED64]' : 'text-[#7C8E97]'
+                            }`}
+                          >
+                            {col.documents.length}
+                          </span>
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+
+          {/* Sidebar Footer: Storage Footprint */}
+          <div className="border-t border-[#1E2E37] bg-[#081217] p-3 font-mono text-[11px] text-[#889397] space-y-1">
+            <div className="flex items-center justify-between">
+              <span>localStorage</span>
+              <span className="text-[#6CB6FF]">
+                {formatBytes(storageSnapshot.totalLocalStorageBytes)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span>Bundled JSON</span>
+              <span className="text-[#79E4A6]">
+                {formatBytes(storageSnapshot.bundledBytes)}
+              </span>
+            </div>
+          </div>
+        </aside>
+
+        {/* RIGHT MAIN COLLECTION INSPECTOR */}
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          {/* Collection Title & Metadata Strip */}
+          <div className="shrink-0 border-b border-[#22343E] bg-[#101D24] px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5 font-mono text-sm">
+                  <span className="text-[#889397]">{activeCollection.db}</span>
+                  <span className="text-[#5C6C75]">.</span>
+                  <h1 className="font-semibold text-white">{activeCollection.id}</h1>
+                  {activeCollection.readOnly && (
+                    <span className="ml-1 rounded border border-[#2A3E4A] bg-[#182730] px-1.5 py-0.5 text-[10px] font-medium text-[#9FB1BC]">
+                      READ-ONLY
+                    </span>
+                  )}
+                </div>
+                <p className="mt-0.5 text-xs text-[#889397]">
+                  {activeCollection.storageDesc}
+                  {activeCollection.storageKey && (
+                    <span className="ml-2 font-mono text-[11px] text-[#6CB6FF]">
+                      [{activeCollection.storageKey}]
+                    </span>
+                  )}
+                </p>
+              </div>
+
+              {/* Compact Collection Stats */}
+              <div className="flex flex-wrap items-center gap-4 font-mono text-xs">
+                <div>
+                  <p className="text-[10px] uppercase tracking-wider text-[#6C7E87]">Documents</p>
+                  <p className="font-semibold text-[#00ED64]">
+                    {activeCollection.documents.length}
+                  </p>
+                </div>
+                <div className="h-6 w-px bg-[#22343E]" />
+                <div>
+                  <p className="text-[10px] uppercase tracking-wider text-[#6C7E87]">Avg Size</p>
+                  <p className="font-semibold text-[#E8EDEB]">
+                    {formatBytes(collectionStats.avgSize)}
+                  </p>
+                </div>
+                <div className="h-6 w-px bg-[#22343E]" />
+                <div>
+                  <p className="text-[10px] uppercase tracking-wider text-[#6C7E87]">Total Size</p>
+                  <p className="font-semibold text-[#6CB6FF]">
+                    {formatBytes(collectionStats.rawSize)}
+                  </p>
+                </div>
+                <div className="hidden h-6 w-px bg-[#22343E] sm:block" />
+                <div className="hidden sm:block">
+                  <p className="text-[10px] uppercase tracking-wider text-[#6C7E87]">Key</p>
+                  <p className="font-semibold text-[#F0B429]">{activeCollection.primaryKey}</p>
+                </div>
+              </div>
+            </div>
+
+            {/* Compass-Style Workspace Tabs */}
+            <div className="mt-3 -mb-3 flex items-center gap-5 border-t border-[#1D2D36] pt-2">
               {(
                 [
-                  {id: 'table', label: t.explorerTableView, icon: Table2},
-                  {id: 'json', label: t.explorerJsonView, icon: FileJson},
-                  {id: 'schema', label: t.explorerSchemaView, icon: Code2},
+                  {id: 'documents', label: 'Documents', count: queryEval.results.length},
+                  {id: 'schema', label: 'Schema', count: inferredSchema.length},
+                  {id: 'storage', label: 'Storage & Keys', count: storageSnapshot.entries.length},
                 ] as const
               ).map((tab) => {
-                const Icon = tab.icon;
-                const active = viewMode === tab.id;
+                const active = activeTab === tab.id;
                 return (
                   <button
                     key={tab.id}
                     type="button"
-                    onClick={() => setViewMode(tab.id)}
-                    className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border-2 border-[#141414] dark:border-[#4A455C] px-3 py-1.5 text-xs font-extrabold cursor-pointer ${
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`inline-flex items-center gap-1.5 border-b-2 pb-2 text-xs font-semibold transition-colors cursor-pointer ${
                       active
-                        ? 'bg-[#8B5CF6] text-white shadow-[2px_2px_0px_#141414]'
-                        : 'bg-[#FAF7F0] dark:bg-[#272433]'
+                        ? 'border-[#00ED64] text-[#00ED64]'
+                        : 'border-transparent text-[#9FB1BC] hover:text-white'
                     }`}
                   >
-                    <Icon className="h-3.5 w-3.5" />
                     <span>{tab.label}</span>
+                    <span
+                      className={`rounded px-1.5 py-[1px] font-mono text-[10px] ${
+                        active
+                          ? 'bg-[#00684A]/40 text-[#00ED64]'
+                          : 'bg-[#192830] text-[#7C8E97]'
+                      }`}
+                    >
+                      {tab.count}
+                    </span>
                   </button>
                 );
               })}
-
-              <button
-                type="button"
-                onClick={handleCopyJson}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border-2 border-[#141414] dark:border-[#4A455C] bg-[#38E59D] px-3 py-1.5 text-xs font-extrabold text-[#141414] cursor-pointer"
-              >
-                {copiedJson ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                <span>{copiedJson ? t.copied : t.explorerCopyJson}</span>
-              </button>
             </div>
           </div>
 
-          {/* Search bar */}
-          {viewMode !== 'schema' && (
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#141414]/50 dark:text-[#FAF7F0]/50" />
-              <input
-                type="text"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder={t.explorerSearchPlaceholder}
-                className="pop-input min-h-[42px] w-full bg-[#FAF7F0] dark:bg-[#272433] pl-10 pr-4 text-xs font-mono font-semibold text-[#141414] dark:text-[#FAF7F0]"
-              />
+          {/* TAB 1: DOCUMENTS EXPLORER */}
+          {activeTab === 'documents' && (
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+              {/* MongoDB Compass Query / Filter Bar */}
+              <div className="shrink-0 border-b border-[#22343E] bg-[#0E1920] px-4 py-2.5 space-y-2">
+                <form onSubmit={handleRunQuery} className="flex flex-wrap items-center gap-2">
+                  <div className="flex min-w-[240px] flex-1 items-center overflow-hidden rounded border border-[#2C3E49] bg-[#081116] focus-within:border-[#00ED64]">
+                    <span className="flex h-8 items-center gap-1 border-r border-[#22343E] bg-[#122028] px-2.5 font-mono text-[11px] font-semibold text-[#889397]">
+                      <Filter className="h-3 w-3 text-[#00ED64]" />
+                      <span>FILTER</span>
+                    </span>
+                    <input
+                      type="text"
+                      value={queryDraft}
+                      onChange={(e) => setQueryDraft(e.target.value)}
+                      placeholder='{ "field": "value" } or keyword search...'
+                      aria-label="Filter documents"
+                      className="h-8 flex-1 bg-transparent px-2.5 font-mono text-xs text-[#E8EDEB] placeholder-[#566670] focus:outline-none"
+                    />
+                    {queryDraft && (
+                      <button
+                        type="button"
+                        onClick={handleResetQuery}
+                        aria-label="Clear filter"
+                        className="px-2 text-[#6C7E87] hover:text-white cursor-pointer"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Sort Selector */}
+                  <div className="flex items-center overflow-hidden rounded border border-[#2C3E49] bg-[#081116]">
+                    <span className="flex h-8 items-center gap-1 border-r border-[#22343E] bg-[#122028] px-2 font-mono text-[10px] font-semibold text-[#889397]">
+                      <SlidersHorizontal className="h-3 w-3" />
+                      <span>SORT</span>
+                    </span>
+                    <select
+                      value={sortField}
+                      onChange={(e) => {
+                        setSortField(e.target.value);
+                        setPage(1);
+                      }}
+                      aria-label="Sort field"
+                      className="h-8 bg-[#081116] px-2 font-mono text-xs text-[#E8EDEB] focus:outline-none"
+                    >
+                      <option value="">Natural order</option>
+                      {sortableFields.map((f) => (
+                        <option key={f} value={f}>
+                          {f}
+                        </option>
+                      ))}
+                    </select>
+                    {sortField && (
+                      <button
+                        type="button"
+                        onClick={() => setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
+                        className="h-8 border-l border-[#22343E] px-2 font-mono text-[11px] font-semibold text-[#6CB6FF] hover:bg-[#15252E] cursor-pointer"
+                      >
+                        {sortDir === 'asc' ? '1 ↑' : '-1 ↓'}
+                      </button>
+                    )}
+                  </div>
+
+                  <button
+                    type="submit"
+                    className="h-8 rounded bg-[#00684A] px-3.5 text-xs font-semibold text-white hover:bg-[#00805A] cursor-pointer"
+                  >
+                    Find
+                  </button>
+
+                  {(appliedQuery || sortField) && (
+                    <button
+                      type="button"
+                      onClick={handleResetQuery}
+                      className="inline-flex h-8 items-center gap-1 rounded border border-[#2C3E49] bg-[#122028] px-2.5 text-xs font-medium text-[#C1C7C6] hover:text-white cursor-pointer"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      <span>Reset</span>
+                    </button>
+                  )}
+                </form>
+
+                {/* Sample Query Chips + View Toolbar + Pagination */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {activeCollection.sampleQueries.length > 0 && (
+                      <>
+                        <span className="font-mono text-[10px] uppercase text-[#6C7E87]">
+                          Presets:
+                        </span>
+                        {activeCollection.sampleQueries.map((preset) => (
+                          <button
+                            key={preset.label}
+                            type="button"
+                            onClick={() => {
+                              setQueryDraft(preset.query);
+                              setAppliedQuery(preset.query);
+                              setPage(1);
+                            }}
+                            className="rounded border border-[#253742] bg-[#13212A] px-2 py-0.5 font-mono text-[11px] text-[#9FB1BC] hover:border-[#00ED64]/50 hover:text-[#00ED64] cursor-pointer"
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
+                      </>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {/* Expand/Collapse All (in tree view) */}
+                    {docView === 'tree' && pageDocs.length > 0 && (
+                      <div className="flex items-center rounded border border-[#253742] bg-[#13212A] p-0.5 font-mono text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandSignal((s) => ({mode: 'expand', seq: s.seq + 1}))
+                          }
+                          className="rounded px-2 py-0.5 text-[#9FB1BC] hover:bg-[#1E313D] hover:text-white cursor-pointer"
+                        >
+                          Expand All
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandSignal((s) => ({mode: 'collapse', seq: s.seq + 1}))
+                          }
+                          className="rounded px-2 py-0.5 text-[#9FB1BC] hover:bg-[#1E313D] hover:text-white cursor-pointer"
+                        >
+                          Collapse All
+                        </button>
+                      </div>
+                    )}
+
+                    {/* View Switcher: Tree / JSON / Table */}
+                    <div
+                      role="group"
+                      aria-label="Document view mode"
+                      className="flex items-center rounded border border-[#253742] bg-[#13212A] p-0.5"
+                    >
+                      {(
+                        [
+                          {id: 'tree', label: 'List', icon: ListTree},
+                          {id: 'json', label: 'JSON', icon: Braces},
+                          {id: 'table', label: 'Table', icon: Table2},
+                        ] as const
+                      ).map((v) => {
+                        const Icon = v.icon;
+                        const active = docView === v.id;
+                        return (
+                          <button
+                            key={v.id}
+                            type="button"
+                            onClick={() => setDocView(v.id)}
+                            className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium cursor-pointer ${
+                              active
+                                ? 'bg-[#00684A] text-white'
+                                : 'text-[#9FB1BC] hover:text-white'
+                            }`}
+                          >
+                            <Icon className="h-3 w-3" />
+                            <span>{v.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Copy / Export */}
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyCollectionJson()}
+                      className="inline-flex h-7 items-center gap-1 rounded border border-[#253742] bg-[#13212A] px-2 text-[11px] text-[#9FB1BC] hover:text-[#00ED64] cursor-pointer"
+                    >
+                      {copiedExport ? (
+                        <Check className="h-3 w-3 text-[#00ED64]" />
+                      ) : (
+                        <Copy className="h-3 w-3" />
+                      )}
+                      <span>{copiedExport ? 'Copied' : 'Copy JSON'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleExportJsonFile}
+                      className="inline-flex h-7 items-center gap-1 rounded border border-[#253742] bg-[#13212A] px-2 text-[11px] text-[#9FB1BC] hover:text-white cursor-pointer"
+                    >
+                      <Download className="h-3 w-3" />
+                      <span className="hidden sm:inline">Export</span>
+                    </button>
+
+                    {/* Pagination */}
+                    <div className="flex items-center gap-1.5 font-mono text-[11px] text-[#9FB1BC]">
+                      <span>
+                        {sortedDocuments.length === 0
+                          ? '0–0 of 0'
+                          : `${pageStart + 1}–${Math.min(
+                              pageStart + PAGE_SIZE,
+                              sortedDocuments.length,
+                            )} of ${sortedDocuments.length}`}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={safePage <= 1}
+                        onClick={() => setPage((p) => Math.max(1, p - 1))}
+                        aria-label="Previous page"
+                        className="flex h-6 w-6 items-center justify-center rounded border border-[#253742] bg-[#13212A] disabled:opacity-35 hover:text-white cursor-pointer"
+                      >
+                        <ChevronLeft className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={safePage >= totalPages}
+                        onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                        aria-label="Next page"
+                        className="flex h-6 w-6 items-center justify-center rounded border border-[#253742] bg-[#13212A] disabled:opacity-35 hover:text-white cursor-pointer"
+                      >
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {queryEval.error && (
+                  <div
+                    role="alert"
+                    className="rounded border border-[#9E2A2B] bg-[#3A1619] px-3 py-1.5 font-mono text-xs text-[#FF9E9E]"
+                  >
+                    {queryEval.error}
+                  </div>
+                )}
+              </div>
+
+              {/* Scrollable Document Viewport */}
+              <div className="flex-1 overflow-y-auto p-4">
+                {pageDocs.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center rounded-md border border-dashed border-[#2A3A44] bg-[#0F1B22] py-14 text-center">
+                    <FileCode2 className="h-8 w-8 text-[#4C626E]" />
+                    <p className="mt-3 font-mono text-sm font-semibold text-[#C1C7C6]">
+                      No documents found
+                    </p>
+                    <p className="mt-1 max-w-md text-xs text-[#7C8E97]">
+                      {activeCollection.documents.length === 0
+                        ? `The collection "${activeCollection.id}" currently contains 0 records in browser storage.`
+                        : 'No documents matched the current query filter. Clear or adjust the filter expression.'}
+                    </p>
+                    {appliedQuery && (
+                      <button
+                        type="button"
+                        onClick={handleResetQuery}
+                        className="mt-4 rounded border border-[#2A3E4A] bg-[#15252E] px-3 py-1.5 font-mono text-xs text-[#00ED64] hover:border-[#00ED64] cursor-pointer"
+                      >
+                        Reset Filter
+                      </button>
+                    )}
+                  </div>
+                ) : docView === 'tree' ? (
+                  <div className="space-y-2.5">
+                    {pageDocs.map((doc, idx) => (
+                      <DocumentCard
+                        key={`${activeCollection.id}-${String(doc._id ?? idx)}-${pageStart + idx}`}
+                        doc={doc}
+                        index={pageStart + idx}
+                        globalExpand={expandSignal}
+                      />
+                    ))}
+                  </div>
+                ) : docView === 'json' ? (
+                  <div className="rounded-md border border-[#2A3A44] bg-[#081116] p-4 overflow-x-auto">
+                    <pre className="font-mono text-[12px] leading-relaxed text-[#79E4A6]">
+                      {JSON.stringify(pageDocs, null, 2)}
+                    </pre>
+                  </div>
+                ) : (
+                  /* Dense Developer Table View */
+                  <div className="overflow-x-auto rounded-md border border-[#2A3A44] bg-[#0F1B22]">
+                    <table className="w-full border-collapse text-left font-mono text-xs">
+                      <thead>
+                        <tr className="border-b border-[#2A3A44] bg-[#14222B] text-[11px] text-[#9FB1BC]">
+                          <th className="px-3 py-2 font-semibold text-[#5C6C75]">#</th>
+                          {activeCollection.defaultColumns.map((col) => (
+                            <th key={col} className="px-3 py-2 font-semibold whitespace-nowrap">
+                              {col}
+                            </th>
+                          ))}
+                          <th className="px-3 py-2 text-right font-semibold">Inspect</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#1C2C35]">
+                        {pageDocs.map((doc, idx) => (
+                          <tr
+                            key={`${String(doc._id ?? idx)}-${idx}`}
+                            className="hover:bg-[#172730]"
+                          >
+                            <td className="px-3 py-2 text-[#5C6C75]">{pageStart + idx + 1}</td>
+                            {activeCollection.defaultColumns.map((col) => {
+                              const val = getNestedValue(doc, col);
+                              const type = detectBsonType(val);
+                              const colorClass =
+                                col === '_id'
+                                  ? 'text-[#F0B429]'
+                                  : type === 'Int32' || type === 'Double'
+                                    ? 'text-[#6CB6FF]'
+                                    : type === 'Boolean'
+                                      ? 'text-[#D2A8FF]'
+                                      : type === 'Null'
+                                        ? 'text-[#6C7E87] italic'
+                                        : 'text-[#E8EDEB]';
+                              return (
+                                <td
+                                  key={col}
+                                  className={`px-3 py-2 whitespace-nowrap ${colorClass}`}
+                                >
+                                  {previewScalar(val)}
+                                </td>
+                              );
+                            })}
+                            <td className="px-3 py-2 text-right whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedTableDoc(doc)}
+                                className="rounded border border-[#2A3E4A] bg-[#112028] px-2 py-0.5 text-[11px] text-[#00ED64] hover:border-[#00ED64] cursor-pointer"
+                              >
+                                {'{ }'} View
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
-          {/* TABLE VIEW */}
-          {viewMode === 'table' && (
-            <>
-              {filteredRecords.length === 0 ? (
-                <div className="rounded-xl border-2 border-dashed border-[#141414]/30 dark:border-white/20 p-8 text-center text-xs font-bold text-[#141414]/65 dark:text-[#FAF7F0]/65">
-                  {t.explorerNoRecords}
+          {/* TAB 2: SCHEMA ANALYZER (Inferred live from actual documents) */}
+          {activeTab === 'schema' && (
+            <div className="flex-1 overflow-y-auto p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#22343E] bg-[#101D24] px-3.5 py-2.5 text-xs text-[#9FB1BC]">
+                <span>
+                  Schema inferred dynamically from{' '}
+                  <strong className="font-mono text-[#00ED64]">
+                    {activeCollection.documents.length}
+                  </strong>{' '}
+                  live documents in{' '}
+                  <code className="font-mono text-white">
+                    {activeCollection.db}.{activeCollection.id}
+                  </code>
+                  .
+                </span>
+                <span className="font-mono text-[11px] text-[#7C8E97]">
+                  {inferredSchema.length} field paths detected
+                </span>
+              </div>
+
+              {inferredSchema.length === 0 ? (
+                <div className="rounded-md border border-dashed border-[#2A3A44] bg-[#0F1B22] p-10 text-center font-mono text-xs text-[#7C8E97]">
+                  No documents available to infer schema for this collection.
                 </div>
               ) : (
-                <div className="overflow-x-auto rounded-xl border-2 border-[#141414] dark:border-[#4A455C]">
-                  <table className="w-full border-collapse text-left text-xs">
-                    <thead>
-                      <tr className="border-b-2 border-[#141414] bg-[#FFE600] text-[#141414]">
-                        {activeCol.columns.map((col) => (
-                          <th key={col} className="px-3 py-2.5 font-mono font-extrabold whitespace-nowrap">
-                            {col}
-                          </th>
-                        ))}
-                        <th className="px-3 py-2.5 text-right font-extrabold whitespace-nowrap">
-                          {t.explorerInspectRecord}
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#141414]/15 dark:divide-white/10">
-                      {filteredRecords.slice(0, 60).map((row, idx) => (
-                        <tr
-                          key={idx}
-                          className="hover:bg-[#FAF7F0] dark:hover:bg-[#272433]"
-                        >
-                          {activeCol.columns.map((col) => (
-                            <td key={col} className="px-3 py-2 font-mono text-[11px] whitespace-nowrap">
-                              {cellPreview(row[col])}
-                            </td>
-                          ))}
-                          <td className="px-3 py-2 text-right">
-                            <button
-                              type="button"
-                              onClick={() => setInspectedRecord(row)}
-                              className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border-2 border-[#141414] dark:border-[#4A455C] bg-[#FAF7F0] dark:bg-[#272433] px-2.5 py-1 text-[11px] font-bold hover:bg-[#38E59D] hover:text-[#141414] cursor-pointer"
-                            >
-                              <Eye className="h-3 w-3" />
-                              <span>JSON</span>
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                <div className="divide-y divide-[#1D2D36] rounded-md border border-[#2A3A44] bg-[#0F1B22]">
+                  {inferredSchema.map((field) => {
+                    const depth = field.path.split('.').length - 1;
+                    return (
+                      <div
+                        key={field.path}
+                        className="grid gap-3 px-4 py-3 md:grid-cols-12 items-center hover:bg-[#14232C]"
+                      >
+                        <div className="md:col-span-4 min-w-0">
+                          <p
+                            className="truncate font-mono text-xs font-semibold text-[#E8EDEB]"
+                            style={{paddingLeft: `${depth * 14}px`}}
+                          >
+                            {depth > 0 && <span className="mr-1 text-[#4C626E]">└</span>}
+                            <span className={field.path === '_id' ? 'text-[#F0B429]' : ''}>
+                              {field.path}
+                            </span>
+                          </p>
+                          <p
+                            className="mt-0.5 font-mono text-[10px] text-[#7C8E97]"
+                            style={{paddingLeft: `${depth * 14}px`}}
+                          >
+                            Present in {field.presentCount}/{activeCollection.documents.length} (
+                            {field.presentPct}%)
+                          </p>
+                        </div>
+
+                        <div className="md:col-span-4 space-y-1.5">
+                          <div className="flex flex-wrap gap-1.5">
+                            {field.types.map((t) => (
+                              <span
+                                key={t.type}
+                                className="inline-flex items-center gap-1 rounded border border-[#2A3E4A] bg-[#162630] px-1.5 py-0.5 font-mono text-[10px] text-[#C1C7C6]"
+                              >
+                                <span
+                                  className={
+                                    t.type === 'String'
+                                      ? 'text-[#79E4A6]'
+                                      : t.type === 'Int32' || t.type === 'Double'
+                                        ? 'text-[#6CB6FF]'
+                                        : t.type === 'Boolean'
+                                          ? 'text-[#D2A8FF]'
+                                          : t.type === 'Date'
+                                            ? 'text-[#F0B429]'
+                                            : 'text-[#9FB1BC]'
+                                  }
+                                >
+                                  {t.type}
+                                </span>
+                                <span className="text-[#6C7E87]">{t.pct}%</span>
+                              </span>
+                            ))}
+                          </div>
+                          <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-[#1C2C35]">
+                            {field.types.map((t) => (
+                              <div
+                                key={t.type}
+                                style={{width: `${t.pct}%`}}
+                                className={
+                                  t.type === 'String'
+                                    ? 'bg-[#00ED64]'
+                                    : t.type === 'Int32' || t.type === 'Double'
+                                      ? 'bg-[#6CB6FF]'
+                                      : t.type === 'Boolean'
+                                        ? 'bg-[#D2A8FF]'
+                                        : t.type === 'Null'
+                                          ? 'bg-[#4C626E]'
+                                          : 'bg-[#F0B429]'
+                                }
+                              />
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="md:col-span-4 min-w-0">
+                          <p className="truncate font-mono text-[11px] text-[#889397]">
+                            {field.samples.length > 0 ? field.samples.join(' , ') : 'null'}
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
-            </>
-          )}
-
-          {/* JSON VIEW */}
-          {viewMode === 'json' && (
-            <pre className="max-h-[480px] overflow-auto rounded-xl border-2 border-[#141414] bg-[#141414] p-4 font-mono text-[11px] leading-relaxed text-[#38E59D]">
-              {JSON.stringify(filteredRecords.slice(0, 40), null, 2)}
-            </pre>
-          )}
-
-          {/* SCHEMA VIEW */}
-          {viewMode === 'schema' && (
-            <div className="overflow-x-auto rounded-xl border-2 border-[#141414] dark:border-[#4A455C]">
-              <table className="w-full border-collapse text-left text-xs">
-                <thead>
-                  <tr className="border-b-2 border-[#141414] bg-[#38E59D] text-[#141414]">
-                    <th className="px-3 py-2.5 font-mono font-extrabold">field</th>
-                    <th className="px-3 py-2.5 font-mono font-extrabold">type</th>
-                    <th className="px-3 py-2.5 font-mono font-extrabold">key</th>
-                    <th className="px-3 py-2.5 font-extrabold">description</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#141414]/15 dark:divide-white/10">
-                  {activeCol.schema.map((s) => (
-                    <tr key={s.field}>
-                      <td className="px-3 py-2.5 font-mono font-extrabold">{s.field}</td>
-                      <td className="px-3 py-2.5 font-mono text-[#8B5CF6] dark:text-[#C4B5FD]">
-                        {s.type}
-                      </td>
-                      <td className="px-3 py-2.5 font-mono text-[11px] font-bold">
-                        {s.key ?? '—'}
-                      </td>
-                      <td className="px-3 py-2.5 text-xs">{s.notes}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
             </div>
           )}
-        </section>
+
+          {/* TAB 3: HONEST STORAGE & KEYS INSPECTOR */}
+          {activeTab === 'storage' && (
+            <div className="flex-1 overflow-y-auto p-4 space-y-4">
+              <div className="rounded-md border border-[#2A3E4A] bg-[#101D24] p-4">
+                <div className="flex items-start gap-3">
+                  <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#00ED64]" />
+                  <div className="space-y-1 text-xs leading-relaxed text-[#B8C4C2]">
+                    <p className="font-semibold text-white">
+                      Prototype Persistence Architecture (Client-Side Only)
+                    </p>
+                    <p>
+                      This Data Explorer presents FoodScan POP&apos;s real runtime data in a
+                      MongoDB Compass-style technical interface. User records are persisted locally
+                      in <code className="font-mono text-[#6CB6FF]">window.localStorage</code>, and
+                      the 120 verified retail products are bundled as static JSON sourced from Open
+                      Food Facts. No external MongoDB cluster, cloud server, or remote credentials
+                      are connected.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto rounded-md border border-[#2A3A44] bg-[#0F1B22]">
+                <div className="flex items-center justify-between border-b border-[#22343E] bg-[#14222B] px-3.5 py-2">
+                  <span className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-white">
+                    <HardDrive className="h-3.5 w-3.5 text-[#00ED64]" />
+                    <span>window.localStorage Keys</span>
+                  </span>
+                  <span className="font-mono text-[11px] text-[#6CB6FF]">
+                    Total: {formatBytes(storageSnapshot.totalLocalStorageBytes)}
+                  </span>
+                </div>
+                <table className="w-full border-collapse text-left font-mono text-xs">
+                  <thead>
+                    <tr className="border-b border-[#22343E] bg-[#111D24] text-[11px] text-[#889397]">
+                      <th className="px-3.5 py-2">Storage Key</th>
+                      <th className="px-3.5 py-2">Status</th>
+                      <th className="px-3.5 py-2">Contents</th>
+                      <th className="px-3.5 py-2 text-right">Bytes</th>
+                      <th className="px-3.5 py-2">Raw Serialized Preview</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#1C2C35]">
+                    {storageSnapshot.entries.map((entry) => (
+                      <tr key={entry.key} className="hover:bg-[#172730]">
+                        <td className="px-3.5 py-2 font-semibold text-[#F0B429] whitespace-nowrap">
+                          {entry.key}
+                        </td>
+                        <td className="px-3.5 py-2 whitespace-nowrap">
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] ${
+                              entry.present
+                                ? 'bg-[#00684A]/35 text-[#00ED64]'
+                                : 'bg-[#26343D] text-[#889397]'
+                            }`}
+                          >
+                            {entry.present ? 'PERSISTED' : 'EMPTY'}
+                          </span>
+                        </td>
+                        <td className="px-3.5 py-2 text-[#C1C7C6] whitespace-nowrap">
+                          {entry.itemCount}
+                        </td>
+                        <td className="px-3.5 py-2 text-right text-[#6CB6FF] whitespace-nowrap">
+                          {formatBytes(entry.bytes)}
+                        </td>
+                        <td className="px-3.5 py-2 text-[11px] text-[#7C8E97] max-w-xs truncate">
+                          {entry.preview}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* BOTTOM STATUS BAR */}
+          <footer className="flex h-7 shrink-0 items-center justify-between gap-3 border-t border-[#22343E] bg-[#001E2B] px-3 font-mono text-[10px] text-[#889397]">
+            <div className="flex min-w-0 items-center gap-2 truncate">
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#00ED64]" />
+              <span className="truncate">
+                Engine: Client-Side Prototype Store (localStorage + Bundled Open Food Facts JSON ·
+                No Remote DB)
+              </span>
+            </div>
+            <span className="hidden shrink-0 sm:inline">
+              {activeCollection.db}.{activeCollection.id}
+            </span>
+          </footer>
+        </div>
       </div>
 
-      {/* Record Inspector Modal */}
-      {inspectedRecord && (
+      {/* Table Row Raw Document Modal */}
+      {selectedTableDoc && (
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#141414]/75 p-4 backdrop-blur-[2px]"
-          onClick={() => setInspectedRecord(null)}
+          aria-label="Inspect document"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          onClick={() => setSelectedTableDoc(null)}
         >
           <div
-            className="pop-card w-full max-w-lg bg-[#FAF7F0] dark:bg-[#1D1B24] p-5 text-[#141414] dark:text-[#FAF7F0]"
+            className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-md border border-[#324956] bg-[#0F1B22] shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="font-display text-lg font-extrabold">{t.explorerInspectRecord}</h2>
+            <div className="flex items-center justify-between border-b border-[#22343E] bg-[#14222B] px-4 py-2.5">
+              <span className="font-mono text-xs font-semibold text-[#F0B429]">
+                Document _id: &quot;{String(selectedTableDoc._id ?? '')}&quot;
+              </span>
               <button
                 type="button"
-                onClick={() => setInspectedRecord(null)}
-                aria-label={t.close}
-                className="flex h-9 w-9 items-center justify-center rounded-xl border-2 border-[#141414] dark:border-[#FAF7F0] bg-white dark:bg-[#272433] cursor-pointer"
+                onClick={() => setSelectedTableDoc(null)}
+                aria-label="Close document inspector"
+                className="rounded p-1 text-[#9FB1BC] hover:bg-[#233540] hover:text-white cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <pre className="mt-3 max-h-[60vh] overflow-auto rounded-xl border-2 border-[#141414] bg-[#141414] p-4 font-mono text-xs text-[#FFE600]">
-              {JSON.stringify(inspectedRecord, null, 2)}
-            </pre>
+            <div className="flex-1 overflow-y-auto p-3">
+              {Object.entries(selectedTableDoc).map(([k, v]) => (
+                <BsonFieldNode
+                  key={k}
+                  fieldKey={k}
+                  value={v}
+                  depth={0}
+                  defaultExpanded={true}
+                />
+              ))}
+            </div>
           </div>
         </div>
       )}

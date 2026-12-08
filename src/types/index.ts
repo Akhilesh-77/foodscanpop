@@ -86,7 +86,19 @@ export interface AnalyzedReceipt {
 }
 
 export type ThemePreference = 'light' | 'dark' | 'system';
-export type LanguageCode = 'en' | 'es' | 'fr' | 'hi';
+export type LanguageCode =
+  | 'en'
+  | 'hi'
+  | 'kn'
+  | 'te'
+  | 'ta'
+  | 'ml'
+  | 'mr'
+  | 'bn'
+  | 'gu'
+  | 'pa'
+  | 'es'
+  | 'fr';
 
 export interface UserPreferences {
   displayName: string;

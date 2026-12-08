@@ -1,9 +1,8 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {Link, useNavigate, useSearchParams} from 'react-router-dom';
+import {useNavigate, useSearchParams} from 'react-router-dom';
 import {Html5Qrcode, Html5QrcodeSupportedFormats} from 'html5-qrcode';
 import {
   AlertCircle,
-  BookOpen,
   Camera,
   CameraOff,
   CheckCircle2,
@@ -19,6 +18,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import {useApp} from '../context/AppContext';
+import {formatMsg} from '../i18n/translations';
 import {VERIFIED_UPC_CATALOG} from '../data/upcCatalog';
 import {lookupProductByBarcode, searchOpenFoodFactsLive} from '../services/foodApi';
 import {
@@ -55,6 +55,7 @@ export const ScannerPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const initialMode = searchParams.get('mode');
   const incomingUpc = searchParams.get('upc');
+  const incomingQuery = searchParams.get('q') || '';
 
   const [tab, setTab] = useState<ScanTab>(
     incomingUpc
@@ -66,10 +67,9 @@ export const ScannerPage: React.FC = () => {
           : 'camera',
   );
 
-  const {cachedProducts, allKnownProducts, cacheProduct, addScanRecord} = useApp();
+  const {cachedProducts, allKnownProducts, cacheProduct, addScanRecord, t} = useApp();
   const navigate = useNavigate();
 
-  // Camera & QR image upload state
   const scannerRef = useRef<Html5Qrcode | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const scanLockRef = useRef(false);
@@ -80,23 +80,26 @@ export const ScannerPage: React.FC = () => {
   const [torchSupported, setTorchSupported] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
 
-  // Manual UPC / QR entry state
   const [upcInput, setUpcInput] = useState(incomingUpc || '');
 
-  // Lookup status & result states
   const [lookupBusy, setLookupBusy] = useState<string | null>(null);
   const [notFoundState, setNotFoundState] = useState<{
     barcode: string;
     reason: 'not_found' | 'offline_miss' | 'network_error' | 'unsupported_qr';
-    detail: string;
   } | null>(null);
   const [showManualAdd, setShowManualAdd] = useState(false);
 
-  // Search tab state
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState(incomingQuery);
   const [liveResults, setLiveResults] = useState<CatalogProductRecord[]>([]);
   const [searchingLive, setSearchingLive] = useState(false);
   const [liveSearchedOnce, setLiveSearchedOnce] = useState(false);
+
+  useEffect(() => {
+    if (incomingQuery) {
+      setSearchQuery(incomingQuery);
+      setTab('search');
+    }
+  }, [incomingQuery]);
 
   const validation = useMemo(() => validateBarcodeFormat(upcInput), [upcInput]);
 
@@ -113,7 +116,7 @@ export const ScannerPage: React.FC = () => {
         }
         instance.clear();
       } catch {
-        // Ignore cleanup errors on already-stopped streams
+        // ignore cleanup errors
       }
     }
   }, []);
@@ -127,8 +130,6 @@ export const ScannerPage: React.FC = () => {
         setNotFoundState({
           barcode: rawCodeOrQr.trim().slice(0, 80),
           reason: 'unsupported_qr',
-          detail:
-            'The scanned QR code or text does not contain a FoodScan POP product link, retail barcode (UPC-A, UPC-E, EAN-8, EAN-13), or supported product URL.',
         });
         return;
       }
@@ -151,31 +152,16 @@ export const ScannerPage: React.FC = () => {
       }
 
       if (result.status === 'offline_miss') {
-        setNotFoundState({
-          barcode: result.barcode,
-          reason: 'offline_miss',
-          detail:
-            'You are currently offline and this barcode is not in the 120-product local directory or your cached scans. Reconnect to query Open Food Facts live, or add it manually below.',
-        });
+        setNotFoundState({barcode: result.barcode, reason: 'offline_miss'});
       } else if (result.status === 'network_error') {
-        setNotFoundState({
-          barcode: result.barcode,
-          reason: 'network_error',
-          detail: `Could not reach Open Food Facts (${result.message}). You can retry or add this product manually.`,
-        });
+        setNotFoundState({barcode: result.barcode, reason: 'network_error'});
       } else {
-        setNotFoundState({
-          barcode: result.barcode,
-          reason: 'not_found',
-          detail:
-            'No matching product record was found for this exact barcode in our 120-item verified local directory or in Open Food Facts.',
-        });
+        setNotFoundState({barcode: result.barcode, reason: 'not_found'});
       }
     },
     [addScanRecord, cacheProduct, cachedProducts, navigate, stopCamera],
   );
 
-  // Auto-lookup if navigated from UPC Product Directory via /scan?upc=...
   const handledIncomingRef = useRef<string | null>(null);
   useEffect(() => {
     if (incomingUpc && handledIncomingRef.current !== incomingUpc) {
@@ -231,7 +217,7 @@ export const ScannerPage: React.FC = () => {
           void performRealLookup(decodedText, 'barcode');
         },
         () => {
-          // Keep scanning frames silently
+          // keep scanning
         },
       );
 
@@ -243,14 +229,8 @@ export const ScannerPage: React.FC = () => {
       } catch {
         setTorchSupported(false);
       }
-    } catch (err) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'Camera permission was denied or no camera device was detected.';
-      setCameraError(
-        `Camera access unavailable (${msg}). Use Manual UPC Entry or Product Search instead.`,
-      );
+    } catch {
+      setCameraError(t.cameraUnavailableDesc);
       await stopCamera();
     } finally {
       setCameraStarting(false);
@@ -294,14 +274,12 @@ export const ScannerPage: React.FC = () => {
       try {
         fileScanner.clear();
       } catch {
-        // ignore clear errors
+        // ignore
       }
       setDecodingImage(false);
       setNotFoundState({
         barcode: file.name,
         reason: 'unsupported_qr',
-        detail:
-          'No scannable QR code or retail barcode was detected in that image. Make sure the QR code is clear, uncropped, and well-lit.',
       });
     }
   };
@@ -330,7 +308,6 @@ export const ScannerPage: React.FC = () => {
     const q = searchQuery.trim();
     if (q.length < 2) return;
 
-    // If user typed a barcode directly into Search, run exact barcode lookup!
     if (/^\d{8}$|^\d{12,14}$/.test(normalizeBarcode(q))) {
       await performRealLookup(q, 'search');
       return;
@@ -357,29 +334,39 @@ export const ScannerPage: React.FC = () => {
     [],
   );
 
+  const notFoundDesc = notFoundState
+    ? notFoundState.reason === 'unsupported_qr'
+      ? t.unsupportedQrDesc
+      : notFoundState.reason === 'offline_miss'
+        ? t.offlineMissDesc
+        : notFoundState.reason === 'network_error'
+          ? t.networkErrorDesc
+          : t.notFoundDesc
+    : '';
+
   return (
     <div className="space-y-6">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-xs font-bold text-[#8B5CF6] dark:text-[#C4B5FD]">
-            Module A · Live Barcode/QR Camera · Open Food Facts Lookup
+            {t.scannerSubtitle}
           </p>
           <h1 className="font-display text-3xl font-extrabold tracking-tight sm:text-4xl">
-            Product Scanner
+            {t.scannerTitle}
           </h1>
         </div>
 
         {/* Mode Segmented Tabs */}
         <div
           role="tablist"
-          aria-label="Scanner modes"
+          aria-label={t.scannerTitle}
           className="inline-flex rounded-xl border-[2.5px] border-[#141414] dark:border-[#4A455C] bg-white dark:bg-[#1D1B24] p-1 shadow-[3px_3px_0px_#141414]"
         >
           {(
             [
-              {id: 'camera', label: 'Camera / QR', icon: Camera},
-              {id: 'manual', label: 'Enter UPC', icon: Keyboard},
-              {id: 'search', label: 'Search Food', icon: Search},
+              {id: 'camera', label: t.tabCamera, icon: Camera},
+              {id: 'manual', label: t.tabManual, icon: Keyboard},
+              {id: 'search', label: t.tabSearch, icon: Search},
             ] as const
           ).map((item) => {
             const Icon = item.icon;
@@ -416,20 +403,14 @@ export const ScannerPage: React.FC = () => {
             <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl border-[2.5px] border-[#141414] bg-white shadow-[4px_4px_0px_#141414]">
               <Loader2 className="h-8 w-8 animate-spin" />
             </div>
-            <p className="mt-4 font-mono-num text-xs font-extrabold">
-              UPC {lookupBusy}
-            </p>
-            <h2 className="mt-1 font-display text-2xl font-extrabold">
-              Looking Up Product...
-            </h2>
-            <p className="mt-1 text-xs font-semibold">
-              Checking local verified UPC directory and Open Food Facts database.
-            </p>
+            <p className="mt-4 font-mono-num text-xs font-extrabold">{lookupBusy}</p>
+            <h2 className="mt-1 font-display text-2xl font-extrabold">{t.lookingUpTitle}</h2>
+            <p className="mt-1 text-xs font-semibold">{t.lookingUpDesc}</p>
           </div>
         </div>
       )}
 
-      {/* PROPER PRODUCT-NOT-FOUND / ERROR PANEL */}
+      {/* Product Not Found / Error Panel */}
       {notFoundState && (
         <section
           role="alert"
@@ -445,16 +426,16 @@ export const ScannerPage: React.FC = () => {
               <div>
                 <h2 className="font-display text-xl font-extrabold">
                   {notFoundState.reason === 'unsupported_qr'
-                    ? 'Unsupported QR Code Payload'
+                    ? t.unsupportedQrTitle
                     : notFoundState.reason === 'offline_miss'
-                      ? 'Offline — Product Not Cached Locally'
-                      : 'Product Not Found'}
+                      ? t.offlineMissTitle
+                      : t.notFoundTitle}
                 </h2>
                 <p className="mt-1 font-mono-num text-xs font-bold">
-                  Scanned / entered: {notFoundState.barcode}
+                  {formatMsg(t.scannedValueLabel, {value: notFoundState.barcode})}
                 </p>
                 <p className="mt-1.5 max-w-2xl text-xs font-semibold leading-relaxed opacity-90">
-                  {notFoundState.detail}
+                  {notFoundDesc}
                 </p>
               </div>
             </div>
@@ -468,7 +449,7 @@ export const ScannerPage: React.FC = () => {
                 className="pop-btn inline-flex min-h-[44px] items-center gap-2 bg-[#38E59D] px-4 py-2 text-xs font-extrabold text-[#141414] cursor-pointer"
               >
                 <PlusCircle className="h-4 w-4" />
-                <span>Add Missing Product Manually</span>
+                <span>{t.addMissingProductBtn}</span>
               </button>
             )}
             <button
@@ -479,15 +460,8 @@ export const ScannerPage: React.FC = () => {
               }}
               className="pop-btn min-h-[44px] bg-white px-4 py-2 text-xs font-bold text-[#141414] cursor-pointer"
             >
-              Try Another Barcode
+              {t.tryAnotherCode}
             </button>
-            <Link
-              to="/directory"
-              className="pop-btn inline-flex min-h-[44px] items-center gap-2 bg-[#FFE600] px-4 py-2 text-xs font-extrabold text-[#141414]"
-            >
-              <BookOpen className="h-4 w-4" />
-              <span>Browse 120 Verified UPCs</span>
-            </Link>
           </div>
         </section>
       )}
@@ -498,11 +472,9 @@ export const ScannerPage: React.FC = () => {
           <div className="pop-card bg-white dark:bg-[#1D1B24] p-5 lg:col-span-7">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="font-display text-lg font-extrabold">
-                  Live Barcode &amp; QR Camera
-                </h2>
+                <h2 className="font-display text-lg font-extrabold">{t.liveCameraTitle}</h2>
                 <p className="text-xs text-[#141414]/65 dark:text-[#FAF7F0]/65">
-                  Reads UPC-A, UPC-E, EAN-8, EAN-13, and product QR links. Camera activates only when started.
+                  {t.liveCameraDesc}
                 </p>
               </div>
 
@@ -520,7 +492,13 @@ export const ScannerPage: React.FC = () => {
                   }`}
                 >
                   {torchOn ? <Flashlight className="h-4 w-4" /> : <FlashlightOff className="h-4 w-4" />}
-                  <span>{torchSupported ? (torchOn ? 'Light On' : 'Flashlight') : 'No Torch'}</span>
+                  <span>
+                    {torchSupported
+                      ? torchOn
+                        ? t.flashlightOn
+                        : t.flashlightOff
+                      : t.noFlashlight}
+                  </span>
                 </button>
               )}
             </div>
@@ -534,7 +512,7 @@ export const ScannerPage: React.FC = () => {
                 accept="image/*"
                 onChange={(e) => void handleQrImageUpload(e)}
                 className="hidden"
-                aria-label="Upload QR code or barcode image"
+                aria-label={t.scanQrImage}
               />
 
               {!cameraActive && !cameraStarting && !decodingImage && (
@@ -542,12 +520,8 @@ export const ScannerPage: React.FC = () => {
                   <div className="flex h-16 w-16 items-center justify-center rounded-2xl border-2 border-[#FFE600] bg-[#FFE600]/15 text-[#FFE600]">
                     <QrCode className="h-8 w-8" />
                   </div>
-                  <p className="mt-4 font-display text-lg font-bold">
-                    Scan Product QR or Retail Barcode
-                  </p>
-                  <p className="mt-1 max-w-xs text-xs text-[#FAF7F0]/75">
-                    Scan another person&apos;s FoodScan POP Product QR code, any UPC-A / UPC-E / EAN-8 / EAN-13 barcode, or upload a saved QR image.
-                  </p>
+                  <p className="mt-4 font-display text-lg font-bold">{t.cameraPromptTitle}</p>
+                  <p className="mt-1 max-w-xs text-xs text-[#FAF7F0]/75">{t.cameraPromptDesc}</p>
                   <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
                     <button
                       type="button"
@@ -555,7 +529,7 @@ export const ScannerPage: React.FC = () => {
                       className="pop-btn inline-flex min-h-[48px] items-center gap-2 bg-[#FFE600] px-6 py-2.5 text-sm font-extrabold text-[#141414] cursor-pointer"
                     >
                       <Camera className="h-4 w-4" />
-                      <span>Start Camera Scanner</span>
+                      <span>{t.startCamera}</span>
                     </button>
                     <button
                       type="button"
@@ -563,7 +537,7 @@ export const ScannerPage: React.FC = () => {
                       className="pop-btn inline-flex min-h-[48px] items-center gap-2 bg-[#38E59D] px-4 py-2.5 text-xs font-extrabold text-[#141414] cursor-pointer"
                     >
                       <ImageUp className="h-4 w-4" />
-                      <span>Scan QR Image</span>
+                      <span>{t.scanQrImage}</span>
                     </button>
                   </div>
                 </div>
@@ -573,9 +547,7 @@ export const ScannerPage: React.FC = () => {
                 <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#181620] p-6 text-center text-[#FAF7F0]">
                   <Loader2 className="h-8 w-8 animate-spin text-[#FFE600]" />
                   <p className="mt-3 font-display text-base font-bold">
-                    {decodingImage
-                      ? 'Reading QR code from image...'
-                      : 'Requesting camera permission...'}
+                    {decodingImage ? t.readingQrImage : t.cameraRequesting}
                   </p>
                 </div>
               )}
@@ -588,7 +560,7 @@ export const ScannerPage: React.FC = () => {
             {cameraActive && (
               <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
                 <p className="text-xs font-semibold text-[#141414]/70 dark:text-[#FAF7F0]/70">
-                  Center any retail barcode or product QR code in the viewfinder.
+                  {t.cameraTip}
                 </p>
                 <button
                   type="button"
@@ -596,7 +568,7 @@ export const ScannerPage: React.FC = () => {
                   className="pop-btn inline-flex min-h-[44px] items-center gap-2 bg-[#FF4D94] px-4 py-2 text-xs font-bold text-[#141414] cursor-pointer"
                 >
                   <CameraOff className="h-4 w-4" />
-                  <span>Stop Camera</span>
+                  <span>{t.stopCamera}</span>
                 </button>
               </div>
             )}
@@ -608,21 +580,19 @@ export const ScannerPage: React.FC = () => {
               >
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
                 <div>
-                  <p className="font-bold">Camera unavailable</p>
+                  <p className="font-bold">{t.cameraUnavailableTitle}</p>
                   <p className="mt-0.5 leading-relaxed">{cameraError}</p>
                 </div>
               </div>
             )}
           </div>
 
-          {/* Right Panel: Quick Manual UPC & Connected Directory */}
+          {/* Right Panel: Quick Manual Barcode Entry & Popular Foods */}
           <div className="pop-card-alt flex flex-col justify-between bg-white dark:bg-[#1D1B24] p-5 lg:col-span-5 space-y-5">
             <div>
-              <h2 className="font-display text-lg font-extrabold">
-                Quick Manual UPC Lookup
-              </h2>
+              <h2 className="font-display text-lg font-extrabold">{t.quickBarcodeTitle}</h2>
               <p className="mt-1 text-xs text-[#141414]/65 dark:text-[#FAF7F0]/65">
-                Paste any UPC from the Directory (leading zeros preserved) or type a retail barcode to look it up immediately.
+                {t.quickBarcodeDesc}
               </p>
 
               <form onSubmit={handleManualSubmit} className="mt-3 flex gap-2">
@@ -631,28 +601,28 @@ export const ScannerPage: React.FC = () => {
                   inputMode="numeric"
                   value={upcInput}
                   onChange={(e) => setUpcInput(e.target.value)}
-                  placeholder="e.g. 0016000170032"
-                  aria-label="Enter UPC or EAN barcode"
+                  placeholder={t.barcodePlaceholder}
+                  aria-label={t.quickBarcodeTitle}
                   className="pop-input min-h-[44px] flex-1 bg-[#FAF7F0] dark:bg-[#272433] px-3 font-mono-num text-sm font-bold text-[#141414] dark:text-[#FAF7F0]"
                 />
                 <button
                   type="submit"
                   className="pop-btn min-h-[44px] bg-[#FFE600] px-4 text-xs font-extrabold text-[#141414] whitespace-nowrap cursor-pointer"
                 >
-                  Look Up
+                  {t.lookUp}
                 </button>
               </form>
 
               <div className="mt-5">
                 <p className="text-xs font-extrabold text-[#141414]/70 dark:text-[#FAF7F0]/70">
-                  Quick-test verified UPCs from Directory:
+                  {t.quickTryTitle}
                 </p>
                 <div className="mt-2.5 space-y-2">
                   {quickTestProducts.slice(0, 4).map((prod) => (
                     <button
                       key={prod.barcode}
                       type="button"
-                      onClick={() => void performRealLookup(prod.barcode, 'directory')}
+                      onClick={() => void performRealLookup(prod.barcode, 'manual-upc')}
                       className="flex min-h-[54px] w-full items-center justify-between gap-3 rounded-xl border-2 border-[#141414] dark:border-[#4A455C] bg-[#FAF7F0] dark:bg-[#272433] p-2 text-left transition-transform hover:-translate-y-0.5 hover:bg-[#FFE600]/30 cursor-pointer"
                     >
                       <div className="flex min-w-0 items-center gap-2.5">
@@ -663,49 +633,39 @@ export const ScannerPage: React.FC = () => {
                         </div>
                       </div>
                       <span className="shrink-0 text-xs font-extrabold text-[#8B5CF6] dark:text-[#C4B5FD]">
-                        Scan →
+                        {t.scanAction} →
                       </span>
                     </button>
                   ))}
                 </div>
               </div>
             </div>
-
-            <Link
-              to="/directory"
-              className="pop-btn flex min-h-[44px] w-full items-center justify-center gap-2 bg-[#38E59D] py-2 text-xs font-extrabold text-[#141414]"
-            >
-              <BookOpen className="h-4 w-4" />
-              <span>Open UPC Product Directory (120+ Codes)</span>
-            </Link>
           </div>
         </div>
       )}
 
-      {/* TAB 2: DEDICATED MANUAL UPC & QR PAYLOAD ENTRY */}
+      {/* TAB 2: DEDICATED MANUAL BARCODE & QR ENTRY */}
       {tab === 'manual' && (
         <div className="grid gap-6 lg:grid-cols-12">
           <section className="pop-card bg-white dark:bg-[#1D1B24] p-6 lg:col-span-7 space-y-4">
             <div>
-              <h2 className="font-display text-xl font-extrabold">
-                Manual UPC / EAN or Product QR Lookup
-              </h2>
+              <h2 className="font-display text-xl font-extrabold">{t.manualTitle}</h2>
               <p className="mt-1 text-xs leading-relaxed text-[#141414]/70 dark:text-[#FAF7F0]/70">
-                Enter any 8-, 12-, or 13-digit retail barcode (UPC-A, UPC-E, EAN-8, EAN-13) or paste an Open Food Facts / GS1 Digital Link product QR URL. Leading zeros are preserved automatically.
+                {t.manualDesc}
               </p>
             </div>
 
             <form onSubmit={handleManualSubmit} className="space-y-3">
               <div>
                 <label htmlFor="manual-upc-field" className="block text-xs font-extrabold">
-                  Barcode Number or Product QR URL
+                  {t.manualFieldLabel}
                 </label>
                 <input
                   id="manual-upc-field"
                   type="text"
                   value={upcInput}
                   onChange={(e) => setUpcInput(e.target.value)}
-                  placeholder="0016000170032 or https://world.openfoodfacts.org/product/0016000170032"
+                  placeholder={t.barcodePlaceholder}
                   className="pop-input mt-1.5 min-h-[50px] w-full bg-[#FAF7F0] dark:bg-[#272433] px-4 font-mono-num text-base font-bold text-[#141414] dark:text-[#FAF7F0]"
                 />
               </div>
@@ -717,25 +677,21 @@ export const ScannerPage: React.FC = () => {
                     <span className="inline-flex items-center gap-1.5 text-[#15803D] dark:text-[#38E59D]">
                       <QrCode className="h-4 w-4" />
                       <span>
-                        Product identifier extracted from QR URL:{' '}
-                        <span className="font-mono-num">
-                          {extractBarcodeFromScan(upcInput)?.barcode}
-                        </span>
+                        {formatMsg(t.qrDetectedLabel, {
+                          code: extractBarcodeFromScan(upcInput)?.barcode ?? '',
+                        })}
                       </span>
                     </span>
                   ) : validation.isValidRetail ? (
                     <span className="inline-flex items-center gap-1.5 text-[#15803D] dark:text-[#38E59D]">
                       <CheckCircle2 className="h-4 w-4" />
                       <span>
-                        Format: {validation.format} ·{' '}
-                        {validation.hasValidCheckDigit
-                          ? 'Valid GS1 check digit'
-                          : 'Check digit warning — will still attempt lookup'}
+                        {formatMsg(t.validBarcodeLabel, {format: validation.format})}
                       </span>
                     </span>
                   ) : (
                     <span className="text-[#141414]/65 dark:text-[#FAF7F0]/65">
-                      Enter 8, 12, or 13 digits (or a supported product QR URL).
+                      {t.barcodeHint}
                     </span>
                   )}
                 </div>
@@ -748,7 +704,7 @@ export const ScannerPage: React.FC = () => {
                   className="pop-btn inline-flex min-h-[48px] items-center gap-2 bg-[#FFE600] px-6 py-2.5 text-sm font-extrabold text-[#141414] disabled:opacity-50 cursor-pointer"
                 >
                   <ScanBarcode className="h-4 w-4" />
-                  <span>Look Up Product</span>
+                  <span>{t.lookUpProduct}</span>
                 </button>
 
                 <button
@@ -757,19 +713,14 @@ export const ScannerPage: React.FC = () => {
                   className="pop-btn inline-flex min-h-[48px] items-center gap-2 bg-[#FAF7F0] dark:bg-[#272433] px-4 py-2.5 text-xs font-bold cursor-pointer"
                 >
                   <PlusCircle className="h-4 w-4" />
-                  <span>Add Custom Product</span>
+                  <span>{t.addCustomProduct}</span>
                 </button>
               </div>
             </form>
           </section>
 
           <section className="pop-card-alt bg-white dark:bg-[#1D1B24] p-6 lg:col-span-5 space-y-4">
-            <h2 className="font-display text-lg font-extrabold">
-              Test Real Verified UPCs &amp; QR URL
-            </h2>
-            <p className="text-xs text-[#141414]/65 dark:text-[#FAF7F0]/65">
-              Tap any verified product below or test a real GS1/Open Food Facts QR link.
-            </p>
+            <h2 className="font-display text-lg font-extrabold">{t.testVerifiedTitle}</h2>
 
             <div className="space-y-2">
               {quickTestProducts.map((prod) => (
@@ -800,16 +751,16 @@ export const ScannerPage: React.FC = () => {
               >
                 <span className="inline-flex items-center gap-1.5">
                   <QrCode className="h-4 w-4 shrink-0" />
-                  <span>Test FoodScan Product QR (Cheerios)</span>
+                  <span>{t.testQrButton}</span>
                 </span>
-                <span>Run →</span>
+                <span>→</span>
               </button>
             </div>
           </section>
         </div>
       )}
 
-      {/* TAB 3: SEARCH BY PRODUCT NAME OR BARCODE (LOCAL + LIVE OPEN FOOD FACTS) */}
+      {/* TAB 3: SEARCH BY PRODUCT NAME OR BARCODE */}
       {tab === 'search' && (
         <div className="space-y-5">
           <form
@@ -817,7 +768,7 @@ export const ScannerPage: React.FC = () => {
             className="pop-card-alt bg-white dark:bg-[#1D1B24] p-5 space-y-3"
           >
             <label htmlFor="scanner-name-search" className="block font-display text-base font-extrabold">
-              Search Local Verified Catalogue &amp; Live Open Food Facts
+              {t.searchOnlineTitle}
             </label>
             <div className="flex flex-wrap gap-2.5">
               <div className="relative flex-1 min-w-[220px]">
@@ -827,7 +778,7 @@ export const ScannerPage: React.FC = () => {
                   type="search"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Type product name, brand, or UPC barcode (e.g. Cheerios, Nutella, 0044000060237)..."
+                  placeholder={t.searchOnlinePlaceholder}
                   className="pop-input min-h-[48px] w-full bg-[#FAF7F0] dark:bg-[#272433] pl-10 pr-4 text-sm font-semibold text-[#141414] dark:text-[#FAF7F0]"
                 />
               </div>
@@ -841,24 +792,23 @@ export const ScannerPage: React.FC = () => {
                 ) : (
                   <Search className="h-4 w-4" />
                 )}
-                <span>Search Open Food Facts Live</span>
+                <span>{t.searchOnlineBtn}</span>
               </button>
             </div>
           </form>
 
-          {/* Live Open Food Facts API Results */}
           {liveSearchedOnce && (
             <section className="space-y-3">
               <h2 className="font-display text-lg font-extrabold">
-                Live Open Food Facts Results ({liveResults.length})
+                {formatMsg(t.liveResultsTitle, {count: liveResults.length})}
               </h2>
               {searchingLive ? (
                 <div className="pop-card-alt bg-white dark:bg-[#1D1B24] p-6 text-center text-sm font-bold">
-                  Querying Open Food Facts...
+                  {t.searchingOnline}
                 </div>
               ) : liveResults.length === 0 ? (
                 <div className="pop-card-alt bg-white dark:bg-[#1D1B24] p-6 text-center text-xs font-semibold text-[#141414]/70 dark:text-[#FAF7F0]/70">
-                  No live results returned for &ldquo;{searchQuery}&rdquo; (or currently offline). Check local verified matches below.
+                  {t.noOnlineResults}
                 </div>
               ) : (
                 <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -872,14 +822,12 @@ export const ScannerPage: React.FC = () => {
                       <div>
                         <ProductVisual product={prod} className="aspect-[4/3] w-full rounded-[12px]" />
                         <p className="mt-3 text-xs font-semibold text-[#8B5CF6] dark:text-[#C4B5FD]">
-                          {prod.brand} · Open Food Facts Live
+                          {prod.brand}
                         </p>
                         <h3 className="mt-0.5 font-display text-base font-extrabold leading-snug">
                           {prod.name}
                         </h3>
-                        <p className="mt-1 font-mono-num text-xs opacity-70">
-                          UPC {prod.barcode}
-                        </p>
+                        <p className="mt-1 font-mono-num text-xs opacity-70">{prod.barcode}</p>
                       </div>
                     </button>
                   ))}
@@ -888,25 +836,16 @@ export const ScannerPage: React.FC = () => {
             </section>
           )}
 
-          {/* Instant Offline Local Verified Matches */}
           <section className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="font-display text-lg font-extrabold">
-                {searchQuery.trim()
-                  ? `Local Verified Directory Matches (${localSearchMatches.length})`
-                  : 'Featured from Local Verified UPC Directory'}
-              </h2>
-              <Link
-                to="/directory"
-                className="text-xs font-bold underline decoration-2 underline-offset-4"
-              >
-                View all 120 UPCs
-              </Link>
-            </div>
+            <h2 className="font-display text-lg font-extrabold">
+              {searchQuery.trim()
+                ? formatMsg(t.localMatchesTitle, {count: localSearchMatches.length})
+                : t.featuredFoodsTitle}
+            </h2>
 
             {localSearchMatches.length === 0 ? (
               <div className="pop-card-alt bg-white dark:bg-[#1D1B24] p-6 text-center text-xs font-semibold text-[#141414]/70 dark:text-[#FAF7F0]/70">
-                No local matches for &ldquo;{searchQuery}&rdquo;. Click <strong>Search Open Food Facts Live</strong> above to query the full global database.
+                {t.noLocalMatches}
               </div>
             ) : (
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -920,14 +859,12 @@ export const ScannerPage: React.FC = () => {
                     <div>
                       <ProductVisual product={prod} className="aspect-[4/3] w-full rounded-[12px]" />
                       <p className="mt-3 text-xs font-semibold text-[#141414]/60 dark:text-[#FAF7F0]/60">
-                        {prod.brand} · {prod.category}
+                        {prod.brand} · {t.categories[prod.category]}
                       </p>
                       <h3 className="mt-0.5 font-display text-base font-extrabold leading-snug">
                         {prod.name}
                       </h3>
-                      <p className="mt-1 font-mono-num text-xs opacity-70">
-                        UPC {prod.barcode}
-                      </p>
+                      <p className="mt-1 font-mono-num text-xs opacity-70">{prod.barcode}</p>
                     </div>
                   </button>
                 ))}

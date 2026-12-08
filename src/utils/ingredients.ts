@@ -1,119 +1,125 @@
 import {IngredientItem} from '../types';
+import {IngredientRuleId, TranslationBundle} from '../i18n/types';
+import {EN_BUNDLE} from '../i18n/locales/en';
 
 interface RuleEntry {
+  id: IngredientRuleId;
   pattern: RegExp;
   role: IngredientItem['role'];
-  explanation: string;
 }
 
 const INGREDIENT_RULES: RuleEntry[] = [
   {
+    id: 'corn_syrup',
     pattern: /\b(high fructose corn syrup|corn syrup|glucose syrup|invert sugar|dextrose|fructose|maltose|sucrose)\b/i,
     role: 'Sweetener',
-    explanation: 'Concentrated carbohydrate sweetener added for sweetness, browning, or soft texture.',
   },
   {
+    id: 'added_sugar',
     pattern: /\b(cane sugar|sugar|brown sugar|honey|maple syrup|agave|date syrup|molasses)\b/i,
     role: 'Sweetener',
-    explanation: 'Added sugar or sweet syrup contributing sweetness and quick energy.',
   },
   {
+    id: 'low_cal_sweetener',
     pattern: /\b(stevia|sucralose|aspartame|acesulfame|erythritol|allulose|monk fruit|sorbitol|xylitol)\b/i,
     role: 'Sweetener',
-    explanation: 'Low- or zero-calorie sweetener used to sweeten without adding regular sugar.',
   },
   {
+    id: 'whole_grain',
     pattern: /\b(whole grain|whole wheat|rolled oats|whole oats|oats|quinoa|brown rice|barley|rye)\b/i,
     role: 'Base',
-    explanation: 'Whole-grain ingredient supplying complex carbohydrates and natural dietary fiber.',
   },
   {
+    id: 'flour_starch',
     pattern: /\b(enriched.*flour|wheat flour|corn flour|rice flour|cornmeal|semolina|starch|tapioca)\b/i,
     role: 'Base',
-    explanation: 'Milled grain flour or starch forming the primary structure and crunch of the food.',
   },
   {
+    id: 'dairy',
     pattern: /\b(milk|cream|buttermilk|yogurt|whey|casein|milk protein|cheese|butter)\b/i,
     role: 'Base',
-    explanation: 'Dairy ingredient providing protein, richness, or cultured flavor (contains milk allergen).',
   },
   {
+    id: 'protein_source',
     pattern: /\b(pea protein|soy protein|whey protein|protein isolate|protein concentrate|almond|peanut|cashew|hazelnut|pistachio|lentil|chickpea|black bean|soybean)\b/i,
     role: 'Nutrient',
-    explanation: 'Protein-rich nut, legume, or concentrated protein ingredient.',
   },
   {
+    id: 'oil_fat',
     pattern: /\b(olive oil|avocado oil|sunflower oil|canola oil|rapeseed oil|soybean oil|corn oil|palm oil|coconut oil|vegetable oil|cocoa butter)\b/i,
     role: 'Base',
-    explanation: 'Culinary oil or fat used for cooking, crispness, mouthfeel, or moisture retention.',
   },
   {
+    id: 'salt',
     pattern: /\b(salt|sea salt|sodium chloride)\b/i,
     role: 'Flavoring',
-    explanation: 'Mineral seasoning that enhances flavor and helps preserve freshness.',
   },
   {
+    id: 'emulsifier',
     pattern: /\b(lecithin|mono-? and diglycerides|polysorbate|datem|sodium stearoyl)\b/i,
     role: 'Additive',
-    explanation: 'Emulsifier that helps oil and water ingredients blend smoothly without separating.',
   },
   {
+    id: 'thickener',
     pattern: /\b(xanthan gum|guar gum|gellan gum|locust bean gum|carrageenan|pectin|cellulose gum|arabic gum|acacia)\b/i,
     role: 'Additive',
-    explanation: 'Plant- or fermentation-derived thickener/stabilizer that maintains smooth consistency.',
   },
   {
+    id: 'food_acid',
     pattern: /\b(citric acid|malic acid|lactic acid|phosphoric acid|ascorbic acid|tartaric acid|vinegar)\b/i,
     role: 'Additive',
-    explanation: 'Food acid added to provide bright tartness and balance pH for shelf stability.',
   },
   {
+    id: 'preservative',
     pattern: /\b(sodium benzoate|potassium sorbate|calcium propionate|tocopherol|rosemary extract|bht|bha|tbhq|sulfite)\b/i,
     role: 'Additive',
-    explanation: 'Preservative or antioxidant included to slow spoilage and keep oils/flavors fresh.',
   },
   {
+    id: 'leavening',
     pattern: /\b(baking soda|sodium bicarbonate|baking powder|monocalcium phosphate|sodium acid pyrophosphate|yeast)\b/i,
     role: 'Additive',
-    explanation: 'Leavening agent that creates tiny air bubbles for lightness and rise during baking.',
   },
   {
+    id: 'modified_starch',
     pattern: /\b(maltodextrin|modified.*starch)\b/i,
     role: 'Additive',
-    explanation: 'Processed starch carbohydrate used as a thickener, filler, or seasoning carrier.',
   },
   {
+    id: 'savory_enhancer',
     pattern: /\b(monosodium glutamate|msg|yeast extract|disodium inosinate|disodium guanylate|hydrolyzed)\b/i,
     role: 'Flavoring',
-    explanation: 'Savory umami flavor enhancer commonly used in snacks, broths, and seasonings.',
   },
   {
+    id: 'flavoring',
     pattern: /\b(natural flavor|artificial flavor|vanilla|cocoa|chocolate|cinnamon|paprika|garlic|onion|spice|pepper|turmeric|ginger|lime|lemon|berry|strawberry|blueberry|tomato)\b/i,
     role: 'Flavoring',
-    explanation: 'Aromatic spice, fruit, cocoa, or flavoring component giving the product its taste profile.',
   },
   {
+    id: 'vitamin_mineral',
     pattern: /\b(niacin|iron|folic acid|riboflavin|thiamin|vitamin|calcium carbonate|zinc|pyridoxine|cyanocobalamin|beta carotene)\b/i,
     role: 'Nutrient',
-    explanation: 'Added vitamin or mineral fortification commonly included in packaged foods.',
   },
   {
+    id: 'water',
     pattern: /\b(carbonated water|filtered water|sparkling water|water)\b/i,
     role: 'Base',
-    explanation: 'Primary liquid base for hydration, texture, or carbonation.',
   },
   {
+    id: 'coloring',
     pattern: /\b(red 40|yellow 5|yellow 6|blue 1|caramel color|annatto|beet juice|turmeric extract|color added)\b/i,
     role: 'Additive',
-    explanation: 'Food coloring used to give the product a consistent visual appearance.',
   },
 ];
 
 /**
  * Splits a real ingredients string cleanly at top-level commas/semicolons
- * (ignoring commas nested inside parentheses) and attaches plain-language explanations.
+ * and attaches simple explanations in the user's selected language while
+ * preserving original ingredient names.
  */
-export function parseAndExplainIngredients(ingredientsText: string | null): IngredientItem[] {
+export function parseAndExplainIngredients(
+  ingredientsText: string | null,
+  bundle: TranslationBundle = EN_BUNDLE,
+): IngredientItem[] {
   if (!ingredientsText || !ingredientsText.trim()) return [];
 
   const cleaned = ingredientsText
@@ -141,7 +147,6 @@ export function parseAndExplainIngredients(ingredientsText: string | null): Ingr
   const last = current.trim().replace(/\.$/, '');
   if (last.length >= 2) parts.push(last);
 
-  // Deduplicate and cap at 20 displayed ingredients for readability
   const seen = new Set<string>();
   const results: IngredientItem[] = [];
 
@@ -152,12 +157,11 @@ export function parseAndExplainIngredients(ingredientsText: string | null): Ingr
     seen.add(key);
 
     const matched = INGREDIENT_RULES.find((r) => r.pattern.test(rawName));
+    const ruleId: IngredientRuleId = matched ? matched.id : 'default';
     results.push({
       name: formatted,
       role: matched ? matched.role : 'Other',
-      explanation: matched
-        ? matched.explanation
-        : 'Listed packaged-food ingredient contributing to the recipe’s base, texture, or flavor.',
+      explanation: bundle.ingredientExplanations[ruleId] ?? EN_BUNDLE.ingredientExplanations[ruleId],
     });
 
     if (results.length >= 20) break;

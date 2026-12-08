@@ -1,5 +1,6 @@
 import React, {useState} from 'react';
 import {PlusCircle, X} from 'lucide-react';
+import {useApp} from '../context/AppContext';
 import {CatalogProductRecord, ProductCategory} from '../types';
 import {normalizeBarcode} from '../utils/barcode';
 
@@ -29,6 +30,7 @@ export const ManualProductModal: React.FC<ManualProductModalProps> = ({
   onClose,
   onSave,
 }) => {
+  const {t} = useApp();
   const [barcode, setBarcode] = useState(normalizeBarcode(initialBarcode));
   const [name, setName] = useState('');
   const [brand, setBrand] = useState('');
@@ -47,11 +49,11 @@ export const ManualProductModal: React.FC<ManualProductModalProps> = ({
     e.preventDefault();
     const cleanedCode = normalizeBarcode(barcode);
     if (!cleanedCode || cleanedCode.length < 4) {
-      setError('Please enter a valid barcode / UPC string.');
+      setError(t.errEnterBarcode);
       return;
     }
     if (!name.trim()) {
-      setError('Please enter the product name.');
+      setError(t.errEnterName);
       return;
     }
 
@@ -69,7 +71,7 @@ export const ManualProductModal: React.FC<ManualProductModalProps> = ({
       id: cleanedCode,
       barcode: cleanedCode,
       name: name.trim(),
-      brand: brand.trim() || 'Brand not specified',
+      brand: brand.trim() || t.notListed,
       category,
       imageUrl: null,
       servingLabel: servingLabel.trim() || null,
@@ -89,7 +91,7 @@ export const ManualProductModal: React.FC<ManualProductModalProps> = ({
       allergens: [],
       dietaryTags: [],
       verificationStatus: 'user_submitted',
-      dataSource: 'User Submitted (Stored Locally on This Device)',
+      dataSource: t.userAddedRecord,
     };
 
     onSave(record);
@@ -106,16 +108,16 @@ export const ManualProductModal: React.FC<ManualProductModalProps> = ({
         <div className="flex items-start justify-between gap-4">
           <div>
             <p className="text-xs font-bold text-[#8B5CF6] dark:text-[#C4B5FD]">
-              Missing Product Submission · Saved Locally
+              {t.addProductSubtitle}
             </p>
             <h2 id="manual-product-title" className="font-display text-2xl font-extrabold">
-              Add Missing Product
+              {t.addProductTitle}
             </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close add product form"
+            aria-label={t.close}
             className="flex h-10 w-10 items-center justify-center rounded-xl border-2 border-[#141414] dark:border-[#4A455C] bg-white dark:bg-[#272433] cursor-pointer"
           >
             <X className="h-4 w-4" />
@@ -123,7 +125,7 @@ export const ManualProductModal: React.FC<ManualProductModalProps> = ({
         </div>
 
         <p className="mt-2 text-xs leading-relaxed text-[#141414]/75 dark:text-[#FAF7F0]/75">
-          Enter details directly from the package label. Blank nutritional fields will be shown honestly as &ldquo;Not listed&rdquo;. This record is clearly marked as user-submitted local data.
+          {t.addProductDesc}
         </p>
 
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
@@ -139,7 +141,7 @@ export const ManualProductModal: React.FC<ManualProductModalProps> = ({
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label htmlFor="mp-barcode" className="block text-xs font-bold">
-                UPC / Barcode (string) *
+                {t.fieldBarcode} *
               </label>
               <input
                 id="mp-barcode"
@@ -154,7 +156,7 @@ export const ManualProductModal: React.FC<ManualProductModalProps> = ({
 
             <div>
               <label htmlFor="mp-category" className="block text-xs font-bold">
-                Category
+                {t.fieldCategory}
               </label>
               <select
                 id="mp-category"
@@ -164,7 +166,7 @@ export const ManualProductModal: React.FC<ManualProductModalProps> = ({
               >
                 {CATEGORIES.map((c) => (
                   <option key={c} value={c}>
-                    {c}
+                    {t.categories[c]}
                   </option>
                 ))}
               </select>
@@ -174,7 +176,7 @@ export const ManualProductModal: React.FC<ManualProductModalProps> = ({
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label htmlFor="mp-name" className="block text-xs font-bold">
-                Product Name *
+                {t.fieldProductName} *
               </label>
               <input
                 id="mp-name"
@@ -182,21 +184,19 @@ export const ManualProductModal: React.FC<ManualProductModalProps> = ({
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 required
-                placeholder="e.g. Organic Oat Crackers"
                 className="pop-input mt-1 min-h-[44px] w-full bg-white dark:bg-[#272433] px-3 text-sm font-semibold"
               />
             </div>
 
             <div>
               <label htmlFor="mp-brand" className="block text-xs font-bold">
-                Brand
+                {t.fieldBrand}
               </label>
               <input
                 id="mp-brand"
                 type="text"
                 value={brand}
                 onChange={(e) => setBrand(e.target.value)}
-                placeholder="e.g. Harvest Mill"
                 className="pop-input mt-1 min-h-[44px] w-full bg-white dark:bg-[#272433] px-3 text-sm font-semibold"
               />
             </div>
@@ -205,21 +205,20 @@ export const ManualProductModal: React.FC<ManualProductModalProps> = ({
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label htmlFor="mp-serving" className="block text-xs font-bold">
-                Serving Size (optional)
+                {t.fieldServing}
               </label>
               <input
                 id="mp-serving"
                 type="text"
                 value={servingLabel}
                 onChange={(e) => setServingLabel(e.target.value)}
-                placeholder="e.g. 1 bar (40g)"
                 className="pop-input mt-1 min-h-[44px] w-full bg-white dark:bg-[#272433] px-3 text-sm font-semibold"
               />
             </div>
 
             <div>
               <label htmlFor="mp-unit" className="block text-xs font-bold">
-                Measurement Unit
+                {t.fieldUnit}
               </label>
               <select
                 id="mp-unit"
@@ -227,23 +226,21 @@ export const ManualProductModal: React.FC<ManualProductModalProps> = ({
                 onChange={(e) => setUnitType(e.target.value as 'g' | 'ml')}
                 className="pop-input mt-1 min-h-[44px] w-full bg-white dark:bg-[#272433] px-3 text-sm font-bold"
               >
-                <option value="g">Solid food (per 100g)</option>
-                <option value="ml">Beverage / liquid (per 100ml)</option>
+                <option value="g">{t.unitSolid}</option>
+                <option value="ml">{t.unitLiquid}</option>
               </select>
             </div>
           </div>
 
           <div className="border-t-2 border-[#141414]/15 dark:border-white/10 pt-3">
-            <p className="text-xs font-extrabold">
-              Optional Nutrition per 100{unitType} (leave blank if unavailable)
-            </p>
+            <p className="text-xs font-extrabold">{t.optionalNutrition}</p>
             <div className="mt-2.5 grid grid-cols-2 gap-2.5 sm:grid-cols-5">
               {[
-                {id: 'mp-cal', label: 'kcal', val: calories, set: setCalories},
-                {id: 'mp-sug', label: 'Sugar (g)', val: sugar, set: setSugar},
-                {id: 'mp-sal', label: 'Salt (g)', val: salt, set: setSalt},
-                {id: 'mp-fat', label: 'Fat (g)', val: fat, set: setFat},
-                {id: 'mp-pro', label: 'Protein (g)', val: protein, set: setProtein},
+                {id: 'mp-cal', label: t.calories, val: calories, set: setCalories},
+                {id: 'mp-sug', label: t.sugar, val: sugar, set: setSugar},
+                {id: 'mp-sal', label: t.salt, val: salt, set: setSalt},
+                {id: 'mp-fat', label: t.fat, val: fat, set: setFat},
+                {id: 'mp-pro', label: t.protein, val: protein, set: setProtein},
               ].map((f) => (
                 <div key={f.id}>
                   <label htmlFor={f.id} className="block text-[11px] font-bold">
@@ -266,14 +263,13 @@ export const ManualProductModal: React.FC<ManualProductModalProps> = ({
 
           <div>
             <label htmlFor="mp-ingredients" className="block text-xs font-bold">
-              Ingredients List (optional, comma-separated)
+              {t.fieldIngredients}
             </label>
             <textarea
               id="mp-ingredients"
               rows={3}
               value={ingredientsText}
               onChange={(e) => setIngredientsText(e.target.value)}
-              placeholder="Whole grain oats, honey, sunflower oil, sea salt..."
               className="pop-input mt-1 w-full bg-white dark:bg-[#272433] p-3 text-xs font-semibold"
             />
           </div>
@@ -284,14 +280,14 @@ export const ManualProductModal: React.FC<ManualProductModalProps> = ({
               onClick={onClose}
               className="pop-btn min-h-[44px] bg-white dark:bg-[#272433] px-5 py-2 text-xs font-bold cursor-pointer"
             >
-              Cancel
+              {t.cancel}
             </button>
             <button
               type="submit"
               className="pop-btn inline-flex min-h-[44px] items-center gap-2 bg-[#38E59D] px-6 py-2 text-xs font-extrabold text-[#141414] cursor-pointer"
             >
               <PlusCircle className="h-4 w-4" />
-              <span>Save &amp; Open Product</span>
+              <span>{t.saveAndOpen}</span>
             </button>
           </div>
         </form>

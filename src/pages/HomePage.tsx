@@ -4,17 +4,15 @@ import {
   ArrowLeftRight,
   ArrowRight,
   Barcode,
-  BookOpen,
-  ReceiptText,
   ScanBarcode,
   Search,
   Sparkles,
   X,
 } from 'lucide-react';
 import {useApp} from '../context/AppContext';
-import {VERIFIED_UPC_CATALOG} from '../data/upcCatalog';
+import {formatMsg} from '../i18n/translations';
 import {normalizeBarcode} from '../utils/barcode';
-import {BrandLogo, UserAvatar} from '../components/BrandLogo';
+import {UserAvatar} from '../components/BrandLogo';
 import {ProductVisual} from '../components/ProductVisual';
 import {PWAInstallButton} from '../components/PWAInstallButton';
 
@@ -93,56 +91,44 @@ export const HomePage: React.FC = () => {
   }, [loggedTodayIds, getProduct]);
 
   const recommendedSwaps = useMemo(() => {
-    const pairs: [string, string, string][] = [
-      [
-        '0016000122543',
-        '0016000170032',
-        'Compare sugar & fiber per 100g between Cinnamon Toast Crunch and Cheerios',
-      ],
-      [
-        '0049000050103',
-        '0012993441111',
-        'Compare Coca Cola vs zero-sugar LaCroix LimonCello Sparkling Water',
-      ],
-      [
-        '0044000060237',
-        '0857777004195',
-        'Compare Oreo cookies vs higher-protein Blueberry RXBAR',
-      ],
+    const pairs: [string, string][] = [
+      ['0016000122543', '0016000170032'],
+      ['0049000050103', '0012993441111'],
+      ['0044000060237', '0857777004195'],
     ];
     return pairs
-      .map(([fromId, toId, reason]) => {
+      .map(([fromId, toId]) => {
         const from = getProduct(fromId);
         const to = getProduct(toId);
-        return from && to ? {from, to, reason} : null;
+        return from && to ? {from, to} : null;
       })
       .filter((item): item is NonNullable<typeof item> => Boolean(item));
   }, [getProduct]);
 
   const progressRows = [
     {
-      label: 'Calories',
+      label: t.calories,
       value: Math.round(dailyTotals.calories),
       ref: DAILY_REFS.calories,
       unit: 'kcal',
       barColor: 'bg-[#FFE600]',
     },
     {
-      label: 'Sugar',
+      label: t.sugar,
       value: Number(dailyTotals.sugar.toFixed(1)),
       ref: DAILY_REFS.sugar,
       unit: 'g',
       barColor: 'bg-[#FF4D94]',
     },
     {
-      label: 'Protein',
+      label: t.protein,
       value: Number(dailyTotals.protein.toFixed(1)),
       ref: DAILY_REFS.protein,
       unit: 'g',
       barColor: 'bg-[#38E59D]',
     },
     {
-      label: 'Salt',
+      label: t.salt,
       value: Number(dailyTotals.salt.toFixed(2)),
       ref: DAILY_REFS.salt,
       unit: 'g',
@@ -156,7 +142,7 @@ export const HomePage: React.FC = () => {
     if (/^\d{8}$|^\d{12,14}$/.test(cleaned)) {
       navigate(`/scan?upc=${encodeURIComponent(cleaned)}`);
     } else if (searchQuery.trim()) {
-      navigate(`/scan?mode=search`);
+      navigate(`/scan?mode=search&q=${encodeURIComponent(searchQuery.trim())}`);
     }
   };
 
@@ -165,15 +151,12 @@ export const HomePage: React.FC = () => {
       {/* Top Greeting Header */}
       <header className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3.5">
-          <div className="lg:hidden">
-            <BrandLogo compact />
-          </div>
-          <Link to="/profile" aria-label="Open profile" className="hidden lg:block">
+          <Link to="/profile" aria-label={t.navProfile}>
             <UserAvatar avatarId={preferences.avatarId} size="md" />
           </Link>
           <div>
             <p className="text-xs font-semibold text-[#141414]/65 dark:text-[#FAF7F0]/65">
-              {t.dataNoticeShort}
+              {t.homeSubtitle}
             </p>
             <h1 className="font-display text-2xl font-extrabold tracking-tight sm:text-3xl">
               {greeting}, {preferences.displayName}!
@@ -181,28 +164,20 @@ export const HomePage: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
-          <div className="lg:hidden">
-            <PWAInstallButton variant="compact" />
-          </div>
-          <Link to="/profile" aria-label="Open profile and settings" className="lg:hidden">
-            <UserAvatar avatarId={preferences.avatarId} size="sm" />
-          </Link>
+        <div className="lg:hidden">
+          <PWAInstallButton variant="compact" />
         </div>
       </header>
 
-      {/* Primary Hero Anchor + Search + Module B Shortcut */}
+      {/* Primary Hero Anchor + Simple Search + Quick Actions */}
       <section className="grid gap-6 lg:grid-cols-12">
         <div className="pop-card flex flex-col justify-between bg-[#FFE600] p-6 text-[#141414] lg:col-span-7 sm:p-7">
           <div>
-            <p className="text-xs font-bold text-[#141414]/80">
-              Module A · Real Barcode &amp; QR Lookup · Open Food Facts
-            </p>
-            <h2 className="mt-1.5 font-display text-3xl font-extrabold leading-tight sm:text-4xl">
+            <h2 className="font-display text-3xl font-extrabold leading-tight sm:text-4xl">
               {t.tagline}
             </h2>
-            <p className="mt-2.5 max-w-lg text-sm font-medium leading-relaxed text-[#141414]/85">
-              Scan real UPC-A, UPC-E, EAN-8, EAN-13, or product QR codes with your camera, enter any barcode manually, or browse our {VERIFIED_UPC_CATALOG.length} verified retail UPCs offline.
+            <p className="mt-3 max-w-lg text-sm font-medium leading-relaxed text-[#141414]/85">
+              {t.homeHeroDesc}
             </p>
           </div>
 
@@ -210,26 +185,18 @@ export const HomePage: React.FC = () => {
             <button
               type="button"
               onClick={() => navigate('/scan')}
-              className="pop-btn inline-flex min-h-[52px] flex-1 items-center justify-center gap-2.5 bg-[#141414] px-6 py-3 text-base font-extrabold text-[#FFE600] whitespace-nowrap sm:flex-none cursor-pointer"
+              className="pop-btn inline-flex min-h-[52px] flex-1 items-center justify-center gap-2.5 bg-[#141414] px-6 py-3 text-base font-extrabold text-[#FFE600] sm:flex-none cursor-pointer"
             >
               <ScanBarcode className="h-5 w-5 shrink-0" />
               <span>{t.scanYourFood}</span>
             </button>
             <button
               type="button"
-              onClick={() => navigate('/directory')}
-              className="pop-btn inline-flex min-h-[52px] items-center justify-center gap-2 bg-white px-5 py-3 text-sm font-extrabold text-[#141414] whitespace-nowrap cursor-pointer"
-            >
-              <BookOpen className="h-5 w-5 shrink-0" />
-              <span>UPC Directory ({VERIFIED_UPC_CATALOG.length})</span>
-            </button>
-            <button
-              type="button"
               onClick={() => navigate('/scan?mode=manual')}
-              className="pop-btn inline-flex min-h-[52px] items-center justify-center gap-2 bg-[#38E59D] px-4 py-3 text-sm font-bold text-[#141414] whitespace-nowrap cursor-pointer"
+              className="pop-btn inline-flex min-h-[52px] items-center justify-center gap-2 bg-white px-5 py-3 text-sm font-extrabold text-[#141414] cursor-pointer"
             >
               <Barcode className="h-5 w-5 shrink-0" />
-              <span>Enter UPC</span>
+              <span>{t.typeBarcode}</span>
             </button>
           </div>
         </div>
@@ -241,7 +208,7 @@ export const HomePage: React.FC = () => {
             className="pop-card-alt relative bg-white dark:bg-[#1D1B24] p-5"
           >
             <label htmlFor="home-search" className="block font-display text-base font-extrabold">
-              Quick Product &amp; UPC Lookup
+              {t.quickSearchTitle}
             </label>
             <div className="relative mt-2.5">
               <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#141414]/60 dark:text-[#FAF7F0]/60" />
@@ -257,7 +224,7 @@ export const HomePage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
-                  aria-label="Clear search"
+                  aria-label={t.clearSearch}
                   className="absolute right-2.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg hover:bg-black/10 cursor-pointer"
                 >
                   <X className="h-4 w-4" />
@@ -269,19 +236,19 @@ export const HomePage: React.FC = () => {
               <div className="mt-3 max-h-60 overflow-y-auto border-t-2 border-[#141414]/15 dark:border-white/10 pt-2">
                 {searchResults.length === 0 ? (
                   <div className="py-2 text-xs font-semibold text-[#141414]/70 dark:text-[#FAF7F0]/70">
-                    <p>No offline match for &ldquo;{searchQuery}&rdquo;.</p>
+                    <p>{formatMsg(t.noLocalSearchMatch, {query: searchQuery})}</p>
                     <button
                       type="button"
                       onClick={() =>
                         navigate(
                           /^\d{8,14}$/.test(normalizeBarcode(searchQuery))
                             ? `/scan?upc=${encodeURIComponent(normalizeBarcode(searchQuery))}`
-                            : '/scan?mode=search',
+                            : `/scan?mode=search&q=${encodeURIComponent(searchQuery.trim())}`,
                         )
                       }
                       className="mt-2 font-extrabold text-[#8B5CF6] underline cursor-pointer"
                     >
-                      Look up live on Open Food Facts →
+                      {t.searchOnlineCta} →
                     </button>
                   </div>
                 ) : (
@@ -295,7 +262,7 @@ export const HomePage: React.FC = () => {
                           <div className="min-w-0">
                             <p className="truncate text-sm font-bold">{prod.name}</p>
                             <p className="truncate font-mono-num text-xs text-[#141414]/65 dark:text-[#FAF7F0]/65">
-                              {prod.brand} · UPC {prod.barcode}
+                              {prod.brand} · {prod.barcode}
                             </p>
                           </div>
                           <ArrowRight className="h-4 w-4 shrink-0" />
@@ -316,24 +283,24 @@ export const HomePage: React.FC = () => {
               <ArrowLeftRight className="h-6 w-6" />
               <div>
                 <p className="font-display text-base font-extrabold leading-tight">
-                  Compare 1v1
+                  {t.compareCardTitle}
                 </p>
                 <p className="mt-0.5 text-xs font-semibold text-[#141414]/85">
-                  Side-by-side facts
+                  {t.compareCardSub}
                 </p>
               </div>
             </Link>
             <Link
-              to="/receipt"
+              to="/alternatives"
               className="pop-btn flex min-h-[96px] flex-col justify-between bg-[#FF4D94] p-4 text-[#141414]"
             >
-              <ReceiptText className="h-6 w-6" />
+              <Sparkles className="h-6 w-6" />
               <div>
                 <p className="font-display text-base font-extrabold leading-tight">
-                  Receipt Scan
+                  {t.alternativesCardTitle}
                 </p>
                 <p className="mt-0.5 text-xs font-semibold text-[#141414]/85">
-                  Basket summary
+                  {t.alternativesCardSub}
                 </p>
               </div>
             </Link>
@@ -346,17 +313,17 @@ export const HomePage: React.FC = () => {
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <div>
             <h2 className="font-display text-xl font-extrabold sm:text-2xl">
-              Daily Nutrition Overview
+              {t.dailyOverviewTitle}
             </h2>
             <p className="text-xs font-medium text-[#141414]/65 dark:text-[#FAF7F0]/65">
-              Based on {loggedTodayIds.length} logged product{loggedTodayIds.length === 1 ? '' : 's'} today · Reference values for informational tracking only
+              {formatMsg(t.dailyOverviewSub, {count: loggedTodayIds.length})}
             </p>
           </div>
           <Link
             to="/scan"
             className="text-xs font-bold text-[#8B5CF6] dark:text-[#C4B5FD] underline decoration-2 underline-offset-4 whitespace-nowrap"
           >
-            Scan &amp; log item
+            {t.scanAndLogItem}
           </Link>
         </div>
 
@@ -382,7 +349,7 @@ export const HomePage: React.FC = () => {
                   />
                 </div>
                 <p className="font-mono-num text-xs text-[#141414]/65 dark:text-[#FAF7F0]/65">
-                  {pct}% of reference intake
+                  {formatMsg(t.ofDailyRef, {pct})}
                 </p>
               </div>
             );
@@ -392,7 +359,7 @@ export const HomePage: React.FC = () => {
         {loggedTodayIds.length > 0 && (
           <div className="mt-5 flex flex-wrap items-center gap-2 border-t-2 border-[#141414]/10 dark:border-white/10 pt-4">
             <span className="text-xs font-bold text-[#141414]/65 dark:text-[#FAF7F0]/65">
-              Logged items:
+              {t.loggedItemsLabel}
             </span>
             {loggedTodayIds.map((id) => {
               const prod = getProduct(id);
@@ -402,7 +369,6 @@ export const HomePage: React.FC = () => {
                   key={id}
                   type="button"
                   onClick={() => toggleLoggedToday(id)}
-                  title="Remove from today's log"
                   className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border-2 border-[#141414] dark:border-[#4A455C] bg-[#FAF7F0] dark:bg-[#272433] px-2.5 py-1 text-xs font-bold hover:bg-[#FF4D94]/25 cursor-pointer"
                 >
                   <span>{prod.name}</span>
@@ -419,26 +385,26 @@ export const HomePage: React.FC = () => {
         <div className="flex items-center justify-between gap-4">
           <div>
             <h2 className="font-display text-xl font-extrabold sm:text-2xl">
-              Recently Scanned
+              {t.recentlyScanned}
             </h2>
             <p className="text-xs font-medium text-[#141414]/65 dark:text-[#FAF7F0]/65">
-              Real product records cached locally for instant offline access
+              {t.recentlyScannedSub}
             </p>
           </div>
           <Link
             to="/history"
             className="inline-flex min-h-[40px] items-center gap-1 text-sm font-bold text-[#141414] dark:text-[#FFE600] underline decoration-2 underline-offset-4 whitespace-nowrap"
           >
-            <span>View all</span>
+            <span>{t.viewAll}</span>
             <ArrowRight className="h-4 w-4" />
           </Link>
         </div>
 
         {recentProducts.length === 0 ? (
           <div className="pop-card-alt bg-white dark:bg-[#1D1B24] p-6 text-center">
-            <p className="text-sm font-bold">No scanned items yet.</p>
+            <p className="text-sm font-bold">{t.noScannedYet}</p>
             <p className="mt-1 text-xs text-[#141414]/65 dark:text-[#FAF7F0]/65">
-              Scan a retail barcode or pick a code from the UPC Product Directory to get started.
+              {t.noScannedYetSub}
             </p>
             <div className="mt-4 flex flex-wrap justify-center gap-3">
               <Link
@@ -446,14 +412,7 @@ export const HomePage: React.FC = () => {
                 className="pop-btn inline-flex min-h-[44px] items-center gap-2 bg-[#FFE600] px-5 py-2 text-sm font-bold text-[#141414]"
               >
                 <ScanBarcode className="h-4 w-4" />
-                <span>Open Scanner</span>
-              </Link>
-              <Link
-                to="/directory"
-                className="pop-btn inline-flex min-h-[44px] items-center gap-2 bg-[#38E59D] px-5 py-2 text-sm font-bold text-[#141414]"
-              >
-                <BookOpen className="h-4 w-4" />
-                <span>Open UPC Directory</span>
+                <span>{t.openScanner}</span>
               </Link>
             </div>
           </div>
@@ -472,7 +431,7 @@ export const HomePage: React.FC = () => {
                   <div className="mt-3 flex flex-1 flex-col justify-between">
                     <div>
                       <p className="text-xs font-semibold text-[#141414]/60 dark:text-[#FAF7F0]/60">
-                        {prod.brand} · {prod.category}
+                        {prod.brand} · {t.categories[prod.category]}
                       </p>
                       <h3 className="mt-0.5 line-clamp-2 font-display text-base font-extrabold leading-snug group-hover:underline">
                         {prod.name}
@@ -480,12 +439,12 @@ export const HomePage: React.FC = () => {
                     </div>
                     <div className="mt-3 flex items-center justify-between border-t-2 border-[#141414]/10 dark:border-white/10 pt-2.5 font-mono-num text-xs font-bold">
                       <span>
-                        {prod.per100.calories !== null ? `${prod.per100.calories} kcal` : 'kcal N/A'}
+                        {prod.per100.calories !== null ? `${prod.per100.calories} kcal` : t.notListed}
                       </span>
                       <span>
                         {prod.per100.sugar !== null
-                          ? `${prod.per100.sugar}g sugar/100${prod.unitType}`
-                          : 'Sugar N/A'}
+                          ? `${prod.per100.sugar}g ${t.sugar}`
+                          : t.notListed}
                       </span>
                     </div>
                   </div>
@@ -501,10 +460,10 @@ export const HomePage: React.FC = () => {
         <div className="flex items-center justify-between gap-4">
           <div>
             <h2 className="font-display text-xl font-extrabold sm:text-2xl">
-              Quick Product Swaps &amp; Comparisons
+              {t.quickSwapsTitle}
             </h2>
             <p className="text-xs font-medium text-[#141414]/65 dark:text-[#FAF7F0]/65">
-              Verified Open Food Facts matchups ready to inspect side-by-side
+              {t.quickSwapsSub}
             </p>
           </div>
           <Link
@@ -512,7 +471,7 @@ export const HomePage: React.FC = () => {
             className="inline-flex min-h-[40px] items-center gap-1 text-sm font-bold text-[#141414] dark:text-[#38E59D] underline decoration-2 underline-offset-4 whitespace-nowrap"
           >
             <Sparkles className="h-4 w-4" />
-            <span>Explore swaps</span>
+            <span>{t.exploreSwaps}</span>
           </Link>
         </div>
 
@@ -524,7 +483,7 @@ export const HomePage: React.FC = () => {
             >
               <div>
                 <p className="text-xs font-semibold text-[#141414]/65 dark:text-[#FAF7F0]/65">
-                  Compare with {swap.from.name}
+                  {formatMsg(t.compareWith, {name: swap.from.name})}
                 </p>
                 <div className="mt-2.5 flex items-center gap-3">
                   <ProductVisual
@@ -536,26 +495,23 @@ export const HomePage: React.FC = () => {
                       {swap.to.name}
                     </h3>
                     <p className="truncate font-mono-num text-xs text-[#141414]/65 dark:text-[#FAF7F0]/65">
-                      {swap.to.brand} · {swap.to.barcode}
+                      {swap.to.brand} · {t.categories[swap.to.category]}
                     </p>
                   </div>
                 </div>
-                <p className="mt-3 text-xs font-bold text-[#141414] dark:text-[#38E59D]">
-                  {swap.reason}
-                </p>
               </div>
               <div className="mt-4 flex items-center gap-2">
                 <Link
                   to={`/compare?a=${encodeURIComponent(swap.from.barcode)}&b=${encodeURIComponent(swap.to.barcode)}`}
-                  className="pop-btn flex min-h-[40px] flex-1 items-center justify-center bg-[#38E59D] px-3 py-1.5 text-xs font-bold text-[#141414] whitespace-nowrap"
+                  className="pop-btn flex min-h-[40px] flex-1 items-center justify-center bg-[#38E59D] px-3 py-1.5 text-xs font-bold text-[#141414]"
                 >
-                  Compare pair
+                  {t.comparePair}
                 </Link>
                 <Link
                   to={`/product/${encodeURIComponent(swap.to.barcode)}`}
-                  className="pop-btn flex min-h-[40px] items-center justify-center bg-[#FAF7F0] dark:bg-[#272433] px-3 py-1.5 text-xs font-bold whitespace-nowrap"
+                  className="pop-btn flex min-h-[40px] items-center justify-center bg-[#FAF7F0] dark:bg-[#272433] px-3 py-1.5 text-xs font-bold"
                 >
-                  Details
+                  {t.details}
                 </Link>
               </div>
             </div>

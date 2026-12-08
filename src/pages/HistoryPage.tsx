@@ -1,5 +1,5 @@
-import React, {useMemo, useState} from 'react';
-import {Link} from 'react-router-dom';
+import React, {useEffect, useMemo, useState} from 'react';
+import {Link, useSearchParams} from 'react-router-dom';
 import {
   ArrowLeftRight,
   Bookmark,
@@ -10,6 +10,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import {useApp} from '../context/AppContext';
+import {formatMsg} from '../i18n/translations';
 import {ProductCategory} from '../types';
 import {ProductVisual} from '../components/ProductVisual';
 
@@ -24,16 +25,8 @@ const CATEGORIES: ('All' | ProductCategory)[] = [
   'Instant Meals',
 ];
 
-function formatRelativeTime(iso: string): string {
-  const diffMs = Date.now() - new Date(iso).getTime();
-  const mins = Math.max(1, Math.round(diffMs / 60000));
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.round(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  return new Date(iso).toLocaleDateString();
-}
-
 export const HistoryPage: React.FC = () => {
+  const [searchParams, setSearchParams] = useSearchParams();
   const {
     getProduct,
     scanHistory,
@@ -42,11 +35,40 @@ export const HistoryPage: React.FC = () => {
     toggleSavedProduct,
     comparisonHistory,
     receiptHistory,
+    t,
   } = useApp();
 
-  const [tab, setTab] = useState<HistoryTab>('scanned');
+  const initialTab = (searchParams.get('tab') as HistoryTab | null) || 'scanned';
+  const validInitialTab: HistoryTab = ['scanned', 'saved', 'compared', 'receipts'].includes(
+    initialTab,
+  )
+    ? initialTab
+    : 'scanned';
+
+  const [tab, setTab] = useState<HistoryTab>(validInitialTab);
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<'All' | ProductCategory>('All');
+
+  useEffect(() => {
+    const paramTab = searchParams.get('tab') as HistoryTab | null;
+    if (paramTab && ['scanned', 'saved', 'compared', 'receipts'].includes(paramTab)) {
+      setTab(paramTab);
+    }
+  }, [searchParams]);
+
+  const handleTabChange = (next: HistoryTab) => {
+    setTab(next);
+    setSearchParams({tab: next}, {replace: true});
+  };
+
+  const formatRelativeTime = (iso: string): string => {
+    const diffMs = Date.now() - new Date(iso).getTime();
+    const mins = Math.max(1, Math.round(diffMs / 60000));
+    if (mins < 60) return formatMsg(t.minsAgo, {n: mins});
+    const hrs = Math.round(mins / 60);
+    if (hrs < 24) return formatMsg(t.hrsAgo, {n: hrs});
+    return new Date(iso).toLocaleDateString();
+  };
 
   const matchesFilter = (productId: string) => {
     const prod = getProduct(productId);
@@ -79,24 +101,32 @@ export const HistoryPage: React.FC = () => {
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-xs font-bold text-[#8B5CF6] dark:text-[#C4B5FD]">
-            Stored Locally · Offline Accessible
+            {t.historySubtitle}
           </p>
           <h1 className="font-display text-3xl font-extrabold tracking-tight">
-            My Food History
+            {t.historyTitle}
           </h1>
         </div>
 
         <div
           role="tablist"
-          aria-label="History sections"
+          aria-label={t.historyTitle}
           className="inline-flex flex-wrap rounded-xl border-[2.5px] border-[#141414] dark:border-[#4A455C] bg-white dark:bg-[#1D1B24] p-1 shadow-[3px_3px_0px_#141414]"
         >
           {(
             [
-              {id: 'scanned', label: `Scanned (${scanHistory.length})`, icon: Clock},
-              {id: 'saved', label: `Saved (${savedIds.length})`, icon: Bookmark},
-              {id: 'compared', label: `Compared (${comparisonHistory.length})`, icon: ArrowLeftRight},
-              {id: 'receipts', label: `Receipts (${receiptHistory.length})`, icon: ReceiptText},
+              {id: 'scanned', label: `${t.tabScanned} (${scanHistory.length})`, icon: Clock},
+              {id: 'saved', label: `${t.tabSaved} (${savedIds.length})`, icon: Bookmark},
+              {
+                id: 'compared',
+                label: `${t.tabCompared} (${comparisonHistory.length})`,
+                icon: ArrowLeftRight,
+              },
+              {
+                id: 'receipts',
+                label: `${t.tabReceipts} (${receiptHistory.length})`,
+                icon: ReceiptText,
+              },
             ] as const
           ).map((item) => {
             const Icon = item.icon;
@@ -107,7 +137,7 @@ export const HistoryPage: React.FC = () => {
                 type="button"
                 role="tab"
                 aria-selected={active}
-                onClick={() => setTab(item.id)}
+                onClick={() => handleTabChange(item.id)}
                 className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold whitespace-nowrap cursor-pointer ${
                   active
                     ? 'border-2 border-[#141414] bg-[#FFE600] text-[#141414]'
@@ -130,7 +160,7 @@ export const HistoryPage: React.FC = () => {
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Filter history by product name, brand, or UPC..."
+              placeholder={t.filterHistoryPlaceholder}
               className="pop-input min-h-[44px] w-full bg-[#FAF7F0] dark:bg-[#272433] pl-10 pr-4 text-sm font-semibold text-[#141414] dark:text-[#FAF7F0]"
             />
           </div>
@@ -146,7 +176,7 @@ export const HistoryPage: React.FC = () => {
                     : 'bg-[#FAF7F0] dark:bg-[#272433]'
                 }`}
               >
-                {cat}
+                {cat === 'All' ? t.categoryAll : t.categories[cat]}
               </button>
             ))}
           </div>
@@ -158,20 +188,16 @@ export const HistoryPage: React.FC = () => {
           {filteredScans.length === 0 ? (
             <div className="pop-card-alt bg-white dark:bg-[#1D1B24] p-8 text-center">
               <ScanBarcode className="mx-auto h-9 w-9 text-[#8B5CF6]" />
-              <h2 className="mt-3 font-display text-xl font-extrabold">
-                No scanned items found
-              </h2>
+              <h2 className="mt-3 font-display text-xl font-extrabold">{t.noScansTitle}</h2>
               <p className="mt-1 text-xs text-[#141414]/70 dark:text-[#FAF7F0]/70">
-                {scanHistory.length === 0
-                  ? 'Scan a barcode or enter a UPC from the Directory to build your scan timeline.'
-                  : 'Try clearing your search or category filter.'}
+                {t.noScansDesc}
               </p>
               <Link
                 to="/scan"
                 className="pop-btn mt-4 inline-flex min-h-[44px] items-center gap-2 bg-[#FFE600] px-5 py-2 text-xs font-extrabold text-[#141414]"
               >
                 <ScanBarcode className="h-4 w-4" />
-                <span>Go to Scanner</span>
+                <span>{t.goToScanner}</span>
               </Link>
             </div>
           ) : (
@@ -194,16 +220,19 @@ export const HistoryPage: React.FC = () => {
                       />
                       <div className="min-w-0">
                         <p className="text-xs font-semibold text-[#141414]/60 dark:text-[#FAF7F0]/60">
-                          {prod.brand} · UPC {prod.barcode} · {formatRelativeTime(rec.scannedAt)}
+                          {prod.brand} · {prod.barcode} · {formatRelativeTime(rec.scannedAt)}
                         </p>
                         <h2 className="truncate font-display text-lg font-extrabold hover:underline">
                           {prod.name}
                         </h2>
                         <p className="font-mono-num text-xs font-bold">
-                          {prod.per100.calories !== null ? `${prod.per100.calories} kcal` : 'kcal N/A'} ·{' '}
+                          {prod.per100.calories !== null
+                            ? `${prod.per100.calories} kcal`
+                            : t.notListed}{' '}
+                          ·{' '}
                           {prod.per100.sugar !== null
-                            ? `${prod.per100.sugar}g sugar/100${prod.unitType}`
-                            : 'Sugar N/A'}
+                            ? `${prod.per100.sugar}g ${t.sugar}`
+                            : t.notListed}
                         </p>
                       </div>
                     </Link>
@@ -213,12 +242,12 @@ export const HistoryPage: React.FC = () => {
                         to={`/compare?a=${encodeURIComponent(prod.barcode)}`}
                         className="pop-btn inline-flex min-h-[40px] items-center bg-[#FAF7F0] dark:bg-[#272433] px-3 py-1.5 text-xs font-bold whitespace-nowrap"
                       >
-                        Compare
+                        {t.navCompare}
                       </Link>
                       <button
                         type="button"
                         onClick={() => removeScanRecord(rec.id)}
-                        aria-label={`Remove ${prod.name} from scan history`}
+                        aria-label={t.clear}
                         className="flex h-10 w-10 items-center justify-center rounded-xl border-2 border-[#141414] dark:border-[#4A455C] bg-[#FFD0E3] text-[#141414] cursor-pointer"
                       >
                         <Trash2 className="h-4 w-4" />
@@ -237,11 +266,9 @@ export const HistoryPage: React.FC = () => {
           {filteredSaved.length === 0 ? (
             <div className="pop-card-alt bg-white dark:bg-[#1D1B24] p-8 text-center">
               <Bookmark className="mx-auto h-9 w-9 text-[#FF4D94]" />
-              <h2 className="mt-3 font-display text-xl font-extrabold">
-                No saved favourites yet
-              </h2>
+              <h2 className="mt-3 font-display text-xl font-extrabold">{t.noSavedTitle}</h2>
               <p className="mt-1 text-xs text-[#141414]/70 dark:text-[#FAF7F0]/70">
-                Tap &ldquo;Save Item&rdquo; on any product details page to bookmark it for offline viewing.
+                {t.noSavedDesc}
               </p>
             </div>
           ) : (
@@ -260,7 +287,7 @@ export const HistoryPage: React.FC = () => {
                         className="aspect-[4/3] w-full rounded-[12px]"
                       />
                       <p className="mt-3 font-mono-num text-xs font-semibold text-[#141414]/60 dark:text-[#FAF7F0]/60">
-                        {prod.brand} · UPC {prod.barcode}
+                        {prod.brand} · {prod.barcode}
                       </p>
                       <h2 className="mt-0.5 font-display text-lg font-extrabold hover:underline">
                         {prod.name}
@@ -271,12 +298,12 @@ export const HistoryPage: React.FC = () => {
                         to={`/product/${encodeURIComponent(prod.barcode)}`}
                         className="pop-btn flex min-h-[40px] flex-1 items-center justify-center bg-[#FFE600] px-3 py-1.5 text-xs font-extrabold text-[#141414]"
                       >
-                        Open Details
+                        {t.openDetails}
                       </Link>
                       <button
                         type="button"
                         onClick={() => toggleSavedProduct(prod.barcode)}
-                        aria-label={`Remove ${prod.name} from saved favourites`}
+                        aria-label={t.savedItem}
                         className="flex h-10 w-10 items-center justify-center rounded-xl border-2 border-[#141414] bg-[#FF4D94] text-[#141414] cursor-pointer"
                       >
                         <Bookmark className="h-4 w-4 fill-current" />
@@ -295,18 +322,16 @@ export const HistoryPage: React.FC = () => {
           {comparisonHistory.length === 0 ? (
             <div className="pop-card-alt bg-white dark:bg-[#1D1B24] p-8 text-center">
               <ArrowLeftRight className="mx-auto h-9 w-9 text-[#38E59D]" />
-              <h2 className="mt-3 font-display text-xl font-extrabold">
-                No comparisons recorded yet
-              </h2>
+              <h2 className="mt-3 font-display text-xl font-extrabold">{t.noComparedTitle}</h2>
               <p className="mt-1 text-xs text-[#141414]/70 dark:text-[#FAF7F0]/70">
-                Compare any two products side-by-side and your recent matchups will be saved here.
+                {t.noComparedDesc}
               </p>
               <Link
                 to="/compare"
                 className="pop-btn mt-4 inline-flex min-h-[44px] items-center gap-2 bg-[#38E59D] px-5 py-2 text-xs font-extrabold text-[#141414]"
               >
                 <ArrowLeftRight className="h-4 w-4" />
-                <span>Start a Comparison</span>
+                <span>{t.startComparison}</span>
               </Link>
             </div>
           ) : (
@@ -323,14 +348,14 @@ export const HistoryPage: React.FC = () => {
                   >
                     <div className="min-w-0">
                       <p className="text-xs font-semibold text-[#141414]/60 dark:text-[#FAF7F0]/60">
-                        Compared {formatRelativeTime(cmp.comparedAt)}
+                        {formatRelativeTime(cmp.comparedAt)}
                       </p>
                       <p className="mt-1 font-display text-base font-extrabold">
                         {prodA.name} <span className="text-[#FF4D94]">vs</span> {prodB.name}
                       </p>
                     </div>
                     <span className="pop-btn shrink-0 bg-[#FFE600] px-3 py-1.5 text-xs font-extrabold text-[#141414]">
-                      Re-open
+                      {t.reopen}
                     </span>
                   </Link>
                 );
@@ -345,18 +370,16 @@ export const HistoryPage: React.FC = () => {
           {receiptHistory.length === 0 ? (
             <div className="pop-card-alt bg-white dark:bg-[#1D1B24] p-8 text-center">
               <ReceiptText className="mx-auto h-9 w-9 text-[#FF4D94]" />
-              <h2 className="mt-3 font-display text-xl font-extrabold">
-                No analyzed receipts yet
-              </h2>
+              <h2 className="mt-3 font-display text-xl font-extrabold">{t.noReceiptsTitle}</h2>
               <p className="mt-1 text-xs text-[#141414]/70 dark:text-[#FAF7F0]/70">
-                Try the Receipt Scanner with a sample receipt to save basket summaries here.
+                {t.noReceiptsDesc}
               </p>
               <Link
                 to="/receipt"
                 className="pop-btn mt-4 inline-flex min-h-[44px] items-center gap-2 bg-[#FF4D94] px-5 py-2 text-xs font-extrabold text-[#141414]"
               >
                 <ReceiptText className="h-4 w-4" />
-                <span>Open Receipt Scanner</span>
+                <span>{t.openReceiptScanner}</span>
               </Link>
             </div>
           ) : (
@@ -368,7 +391,7 @@ export const HistoryPage: React.FC = () => {
                 >
                   <div>
                     <p className="text-xs font-semibold text-[#141414]/60 dark:text-[#FAF7F0]/60">
-                      {rcpt.dateLabel} · {rcpt.items.length} line items · Simulated OCR
+                      {rcpt.dateLabel} · {rcpt.items.length}
                     </p>
                     <h2 className="font-display text-lg font-extrabold">{rcpt.storeName}</h2>
                   </div>

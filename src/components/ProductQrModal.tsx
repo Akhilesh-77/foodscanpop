@@ -9,6 +9,7 @@ import {
   Share2,
   X,
 } from 'lucide-react';
+import {useApp} from '../context/AppContext';
 import {CatalogProductRecord} from '../types';
 import {
   buildProductQrUrl,
@@ -22,6 +23,7 @@ interface ProductQrModalProps {
 }
 
 export const ProductQrModal: React.FC<ProductQrModalProps> = ({product, onClose}) => {
+  const {t} = useApp();
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [qrError, setQrError] = useState<string | null>(null);
   const [copiedState, setCopiedState] = useState<'upc' | 'link' | null>(null);
@@ -41,14 +43,14 @@ export const ProductQrModal: React.FC<ProductQrModalProps> = ({product, onClose}
       })
       .catch(() => {
         if (!cancelled) {
-          setQrError('Unable to generate QR code for this product right now.');
+          setQrError(t.qrError);
         }
       });
 
     return () => {
       cancelled = true;
     };
-  }, [product.barcode]);
+  }, [product.barcode, t.qrError]);
 
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
@@ -93,16 +95,15 @@ export const ProductQrModal: React.FC<ProductQrModalProps> = ({product, onClose}
       anchor.click();
       document.body.removeChild(anchor);
       URL.revokeObjectURL(url);
-      showToast(`Downloaded foodscan-qr-${product.barcode}.png`);
+      showToast(t.qrDownloadedMsg);
     } catch {
-      // Fallback: download raw QR data URL directly
       const anchor = document.createElement('a');
       anchor.href = qrDataUrl;
       anchor.download = `foodscan-qr-${product.barcode}.png`;
       document.body.appendChild(anchor);
       anchor.click();
       document.body.removeChild(anchor);
-      showToast('Downloaded QR code image.');
+      showToast(t.qrDownloadedMsg);
     } finally {
       setBusyAction(null);
     }
@@ -123,38 +124,36 @@ export const ProductQrModal: React.FC<ProductQrModalProps> = ({product, onClose}
             navigator.canShare({files: [file]})
           ) {
             await navigator.share({
-              title: `${product.name} — FoodScan POP QR`,
-              text: `Scan this FoodScan POP QR code for ${product.name} (UPC ${product.barcode})`,
+              title: `${product.name} — ${t.appName}`,
+              text: `${product.name} (UPC ${product.barcode})`,
               files: [file],
             });
-            showToast('QR card shared!');
+            showToast(t.qrSharedMsg);
             return;
           }
         } catch (fileErr) {
           if (fileErr instanceof Error && fileErr.name === 'AbortError') {
             return;
           }
-          // Fall through to URL share if file share isn't supported
         }
 
         await navigator.share({
-          title: `${product.name} — FoodScan POP`,
-          text: `Check ${product.name} (UPC ${product.barcode}) in FoodScan POP`,
+          title: `${product.name} — ${t.appName}`,
+          text: `${product.name} (UPC ${product.barcode})`,
           url: productUrl,
         });
-        showToast('Product link shared!');
+        showToast(t.qrSharedMsg);
         return;
       }
 
-      // Desktop browsers without Web Share API: copy scannable link cleanly
       await copyText(productUrl, 'link');
-      showToast('Share link copied to clipboard — ready to send!');
+      showToast(t.qrCopiedForShareMsg);
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') {
         return;
       }
       await copyText(productUrl, 'link');
-      showToast('Product link copied to clipboard.');
+      showToast(t.qrCopiedForShareMsg);
     } finally {
       setBusyAction(null);
     }
@@ -176,7 +175,7 @@ export const ProductQrModal: React.FC<ProductQrModalProps> = ({product, onClose}
           <div className="min-w-0">
             <div className="inline-flex items-center gap-1.5 rounded-lg border-2 border-[#141414] bg-[#FFE600] px-2.5 py-0.5 text-[11px] font-extrabold text-[#141414]">
               <QrCode className="h-3.5 w-3.5" />
-              <span>Scannable Product QR</span>
+              <span>{t.qrModalBadge}</span>
             </div>
             <h2
               id="product-qr-modal-title"
@@ -185,20 +184,20 @@ export const ProductQrModal: React.FC<ProductQrModalProps> = ({product, onClose}
               {product.name}
             </h2>
             <p className="mt-0.5 text-xs font-semibold text-[#141414]/65 dark:text-[#FAF7F0]/65">
-              {product.brand} · {product.category}
+              {product.brand} · {t.categories[product.category]}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close QR code dialog"
+            aria-label={t.close}
             className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border-2 border-[#141414] dark:border-[#4A455C] bg-white dark:bg-[#272433] hover:bg-[#FF4D94] hover:text-[#141414] cursor-pointer"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        {/* High-Contrast Scannable QR Frame (always pure black on pure white for reliable camera scanning) */}
+        {/* High-Contrast Scannable QR Frame */}
         <div className="mt-5 flex flex-col items-center">
           <div className="w-full max-w-[300px] rounded-[18px] border-[3px] border-[#141414] bg-white p-3.5 shadow-[5px_5px_0px_#141414]">
             {qrError ? (
@@ -208,22 +207,22 @@ export const ProductQrModal: React.FC<ProductQrModalProps> = ({product, onClose}
             ) : !qrDataUrl ? (
               <div className="flex aspect-square flex-col items-center justify-center gap-2 text-[#141414]">
                 <Loader2 className="h-8 w-8 animate-spin text-[#8B5CF6]" />
-                <span className="text-xs font-bold">Generating QR...</span>
+                <span className="text-xs font-bold">{t.qrGenerating}</span>
               </div>
             ) : (
               <img
                 src={qrDataUrl}
-                alt={`Scannable QR code for ${product.name} (UPC ${product.barcode})`}
+                alt={`${product.name} (${product.barcode})`}
                 className="aspect-square w-full select-none object-contain"
               />
             )}
           </div>
 
-          {/* Existing UPC Barcode Displayed Prominently Alongside QR */}
+          {/* Existing UPC Barcode Displayed Prominently Below QR */}
           <div className="mt-4 flex w-full max-w-[300px] items-center justify-between gap-2 rounded-xl border-2 border-[#141414] bg-[#C7F9E2] px-3.5 py-2.5 text-[#141414]">
             <div className="min-w-0">
               <p className="text-[10px] font-extrabold uppercase tracking-wider opacity-75">
-                Existing UPC Barcode
+                {t.qrModalExistingUpc}
               </p>
               <p className="font-mono-num text-sm font-extrabold tracking-wide">
                 {product.barcode}
@@ -237,19 +236,19 @@ export const ProductQrModal: React.FC<ProductQrModalProps> = ({product, onClose}
               {copiedState === 'upc' ? (
                 <>
                   <Check className="h-3.5 w-3.5" />
-                  <span>Copied</span>
+                  <span>{t.copied}</span>
                 </>
               ) : (
                 <>
                   <Copy className="h-3.5 w-3.5" />
-                  <span>Copy</span>
+                  <span>{t.copy}</span>
                 </>
               )}
             </button>
           </div>
 
           <p className="mt-3 max-w-xs text-center text-xs font-semibold leading-relaxed text-[#141414]/75 dark:text-[#FAF7F0]/75">
-            Point another device&apos;s <strong>FoodScan POP QR Scanner</strong> at this code to open this exact product automatically.
+            {t.qrModalHelper}
           </p>
         </div>
 
@@ -277,7 +276,7 @@ export const ProductQrModal: React.FC<ProductQrModalProps> = ({product, onClose}
             ) : (
               <Download className="h-4 w-4" />
             )}
-            <span>Download QR</span>
+            <span>{t.qrDownload}</span>
           </button>
 
           <button
@@ -291,7 +290,7 @@ export const ProductQrModal: React.FC<ProductQrModalProps> = ({product, onClose}
             ) : (
               <Share2 className="h-4 w-4" />
             )}
-            <span>Share QR</span>
+            <span>{t.qrShare}</span>
           </button>
         </div>
 
@@ -303,12 +302,12 @@ export const ProductQrModal: React.FC<ProductQrModalProps> = ({product, onClose}
           {copiedState === 'link' ? (
             <>
               <Check className="h-3.5 w-3.5 text-[#15803D] dark:text-[#38E59D]" />
-              <span>Copied Direct Product Link</span>
+              <span>{t.qrCopiedLink}</span>
             </>
           ) : (
             <>
               <Link2 className="h-3.5 w-3.5" />
-              <span>Copy Scannable Product Link</span>
+              <span>{t.qrCopyLink}</span>
             </>
           )}
         </button>

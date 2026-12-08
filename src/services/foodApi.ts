@@ -341,12 +341,22 @@ export async function searchOpenFoodFactsLive(query: string): Promise<CatalogPro
   }
 }
 
-export function getNutritionalHighlights(product: CatalogProductRecord): {
+export function getNutritionalHighlights(
+  product: CatalogProductRecord,
+  bundle?: {
+    hlLowSugar: string;
+    hlHigherSugar: string;
+    hlGoodProtein: string;
+    hlHighFiber: string;
+    hlHigherSalt: string;
+    hlLowSalt: string;
+  },
+): {
   label: string;
   detail: string;
   tone: 'mint' | 'yellow' | 'pink' | 'violet';
 }[] {
-  const {sugar, salt, fat, protein, fiber} = product.per100;
+  const {sugar, salt, protein, fiber} = product.per100;
   const highlights: {
     label: string;
     detail: string;
@@ -355,32 +365,30 @@ export function getNutritionalHighlights(product: CatalogProductRecord): {
 
   if (sugar !== null) {
     if (product.unitType === 'ml') {
-      if (sugar === 0) {
-        highlights.push({label: 'Zero Sugar', detail: '0g sugar per 100ml', tone: 'mint'});
+      if (sugar <= 2.5) {
+        highlights.push({
+          label: bundle?.hlLowSugar ?? 'Low Sugar',
+          detail: `${sugar}g / 100ml`,
+          tone: 'mint',
+        });
       } else if (sugar > 7.5) {
         highlights.push({
-          label: 'Elevated Sugar',
-          detail: `${sugar}g per 100ml`,
+          label: bundle?.hlHigherSugar ?? 'Higher Sugar',
+          detail: `${sugar}g / 100ml`,
           tone: 'pink',
-        });
-      } else {
-        highlights.push({
-          label: 'Moderate Sugar',
-          detail: `${sugar}g per 100ml`,
-          tone: 'yellow',
         });
       }
     } else {
       if (sugar <= 5) {
         highlights.push({
-          label: 'Low Sugar',
-          detail: `${sugar}g per 100g (≤5g reference)`,
+          label: bundle?.hlLowSugar ?? 'Low Sugar',
+          detail: `${sugar}g / 100g`,
           tone: 'mint',
         });
       } else if (sugar >= 15) {
         highlights.push({
-          label: 'High Sugar Content',
-          detail: `${sugar}g per 100g (≥15g reference)`,
+          label: bundle?.hlHigherSugar ?? 'Higher Sugar',
+          detail: `${sugar}g / 100g`,
           tone: 'pink',
         });
       }
@@ -390,14 +398,14 @@ export function getNutritionalHighlights(product: CatalogProductRecord): {
   if (salt !== null) {
     if (salt >= 1.5) {
       highlights.push({
-        label: 'High Salt Content',
-        detail: `${salt}g per 100${product.unitType} (≥1.5g reference)`,
+        label: bundle?.hlHigherSalt ?? 'Higher Salt',
+        detail: `${salt}g / 100${product.unitType}`,
         tone: 'pink',
       });
     } else if (salt <= 0.3 && product.unitType === 'g') {
       highlights.push({
-        label: 'Low Salt',
-        detail: `${salt}g per 100g (≤0.3g reference)`,
+        label: bundle?.hlLowSalt ?? 'Low Salt',
+        detail: `${salt}g / 100g`,
         tone: 'mint',
       });
     }
@@ -405,25 +413,17 @@ export function getNutritionalHighlights(product: CatalogProductRecord): {
 
   if (protein !== null && (protein >= 10 || (product.perServing.protein ?? 0) >= 12)) {
     highlights.push({
-      label: 'Notable Protein',
-      detail: `${protein}g per 100${product.unitType}`,
+      label: bundle?.hlGoodProtein ?? 'Good Protein',
+      detail: `${protein}g / 100${product.unitType}`,
       tone: 'violet',
     });
   }
 
   if (fiber !== null && fiber >= 6) {
     highlights.push({
-      label: 'High Fiber',
-      detail: `${fiber}g per 100${product.unitType}`,
+      label: bundle?.hlHighFiber ?? 'High Fiber',
+      detail: `${fiber}g / 100${product.unitType}`,
       tone: 'mint',
-    });
-  }
-
-  if (fat !== null && fat >= 17.5) {
-    highlights.push({
-      label: 'Higher Fat Density',
-      detail: `${fat}g fat per 100${product.unitType}`,
-      tone: 'yellow',
     });
   }
 

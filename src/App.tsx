@@ -12,6 +12,7 @@ import {AlternativesPage} from './pages/AlternativesPage';
 import {ReceiptScannerPage} from './pages/ReceiptScannerPage';
 import {HistoryPage} from './pages/HistoryPage';
 import {ProfilePage} from './pages/ProfilePage';
+import {DataExplorerPage} from './pages/DataExplorerPage';
 
 const ScrollToTop: React.FC = () => {
   const {pathname} = useLocation();
@@ -107,6 +108,14 @@ const AppRoutes: React.FC = () => {
           element={
             <Layout>
               <ProfilePage />
+            </Layout>
+          }
+        />
+        <Route
+          path="/project-tools/data-explorer"
+          element={
+            <Layout>
+              <DataExplorerPage />
             </Layout>
           }
         />

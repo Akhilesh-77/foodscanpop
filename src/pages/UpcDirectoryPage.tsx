@@ -2,11 +2,13 @@ import React, {useMemo, useState} from 'react';
 import {Link, useNavigate} from 'react-router-dom';
 import {
   ArrowDownAZ,
+  ArrowLeft,
   ArrowUpZA,
   Check,
   ChevronLeft,
   ChevronRight,
   Copy,
+  Database,
   Download,
   QrCode,
   ScanBarcode,
@@ -15,6 +17,7 @@ import {
 } from 'lucide-react';
 import {VERIFIED_UPC_CATALOG} from '../data/upcCatalog';
 import {useApp} from '../context/AppContext';
+import {formatMsg} from '../i18n/translations';
 import {CatalogProductRecord} from '../types';
 import {ProductQrModal} from '../components/ProductQrModal';
 
@@ -26,7 +29,7 @@ function escapeCsvCell(value: string): string {
 }
 
 export const UpcDirectoryPage: React.FC = () => {
-  const {cachedProducts} = useApp();
+  const {cachedProducts, t} = useApp();
   const navigate = useNavigate();
 
   const [query, setQuery] = useState('');
@@ -37,7 +40,6 @@ export const UpcDirectoryPage: React.FC = () => {
   const [bulkFeedback, setBulkFeedback] = useState<string | null>(null);
   const [qrProduct, setQrProduct] = useState<CatalogProductRecord | null>(null);
 
-  // Combine the 120 verified Open Food Facts catalog records + any user-submitted items
   const allDirectoryItems = useMemo(() => {
     const map = new Map<string, CatalogProductRecord>();
     for (const item of VERIFIED_UPC_CATALOG) {
@@ -104,12 +106,12 @@ export const UpcDirectoryPage: React.FC = () => {
 
   const handleCopyAllUpcs = () => {
     const text = filteredItems.map((i) => i.barcode).join('\n');
-    void copyText(text, `Copied ${filteredItems.length} UPC codes to clipboard.`);
+    void copyText(text, `${t.copied} (${filteredItems.length})`);
   };
 
   const handleCopyNamesAndUpcs = () => {
     const text = filteredItems.map((i) => `${i.name} | ${i.barcode}`).join('\n');
-    void copyText(text, `Copied ${filteredItems.length} product names with UPC codes.`);
+    void copyText(text, `${t.copied} (${filteredItems.length})`);
   };
 
   const handleExportCsv = () => {
@@ -117,7 +119,6 @@ export const UpcDirectoryPage: React.FC = () => {
     const rows = filteredItems.map(
       (item) => `${escapeCsvCell(item.name)},${escapeCsvCell(item.barcode)}`,
     );
-    // Include UTF-8 BOM so Excel opens cleanly and respects quoted barcode strings
     const csvContent = `\uFEFF${[header, ...rows].join('\r\n')}`;
     const blob = new Blob([csvContent], {type: 'text/csv;charset=utf-8;'});
     const url = URL.createObjectURL(blob);
@@ -128,23 +129,41 @@ export const UpcDirectoryPage: React.FC = () => {
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
-    setBulkFeedback(`Exported ${filteredItems.length} records to foodscan-pop-upc-directory.csv.`);
+    setBulkFeedback(`foodscan-pop-upc-directory.csv (${filteredItems.length})`);
     window.setTimeout(() => setBulkFeedback(null), 3000);
   };
 
   return (
     <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Link
+          to="/profile"
+          className="inline-flex min-h-[40px] items-center gap-1.5 text-sm font-bold hover:underline"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          <span>{t.back}</span>
+        </Link>
+
+        <Link
+          to="/project-tools/data-explorer"
+          className="pop-btn inline-flex min-h-[40px] items-center gap-2 bg-[#141414] px-3.5 py-2 text-xs font-extrabold text-[#38E59D]"
+        >
+          <Database className="h-4 w-4" />
+          <span>{t.openDataExplorerTool}</span>
+        </Link>
+      </div>
+
       {/* Header */}
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-xs font-bold text-[#8B5CF6] dark:text-[#C4B5FD]">
-            Module B · {VERIFIED_UPC_CATALOG.length} Verified Open Food Facts Records · Offline Ready
+            {t.directorySubtitle} · {VERIFIED_UPC_CATALOG.length}
           </p>
           <h1 className="font-display text-3xl font-extrabold tracking-tight sm:text-4xl">
-            UPC Product Directory
+            {t.directoryTitle}
           </h1>
           <p className="mt-1 text-sm text-[#141414]/75 dark:text-[#FAF7F0]/75">
-            Clean catalogue of real retail packaged-food names and exact UPC/EAN strings (leading zeros preserved). Generate a scannable QR code for any product&apos;s UPC, copy codes, or open directly in the Product Scanner.
+            {t.directoryDesc}
           </p>
         </div>
 
@@ -153,11 +172,11 @@ export const UpcDirectoryPage: React.FC = () => {
           className="pop-btn inline-flex min-h-[46px] items-center gap-2 bg-[#FFE600] px-5 py-2 text-sm font-extrabold text-[#141414] whitespace-nowrap"
         >
           <ScanBarcode className="h-4 w-4 shrink-0" />
-          <span>Open Scanner</span>
+          <span>{t.openScanner}</span>
         </Link>
       </header>
 
-      {/* Search, Sort & Bulk Copy/Export Toolbar */}
+      {/* Search, Sort & Copy/Export Toolbar */}
       <section className="pop-card bg-white dark:bg-[#1D1B24] p-5 space-y-4">
         <div className="grid gap-3 md:grid-cols-12 items-center">
           <div className="relative md:col-span-7">
@@ -169,8 +188,8 @@ export const UpcDirectoryPage: React.FC = () => {
                 setQuery(e.target.value);
                 setPage(1);
               }}
-              placeholder="Search by product name or UPC barcode..."
-              aria-label="Search UPC product directory"
+              placeholder={t.searchDirectoryPlaceholder}
+              aria-label={t.searchDirectoryPlaceholder}
               className="pop-input min-h-[46px] w-full bg-[#FAF7F0] dark:bg-[#272433] pl-10 pr-10 text-sm font-semibold text-[#141414] dark:text-[#FAF7F0]"
             />
             {query && (
@@ -180,7 +199,7 @@ export const UpcDirectoryPage: React.FC = () => {
                   setQuery('');
                   setPage(1);
                 }}
-                aria-label="Clear directory search"
+                aria-label={t.clearSearch}
                 className="absolute right-2.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg hover:bg-black/10 cursor-pointer"
               >
                 <X className="h-4 w-4" />
@@ -197,12 +216,12 @@ export const UpcDirectoryPage: React.FC = () => {
               {sortDir === 'asc' ? (
                 <>
                   <ArrowDownAZ className="h-4 w-4" />
-                  <span>Sort A–Z</span>
+                  <span>{t.sortAZ}</span>
                 </>
               ) : (
                 <>
                   <ArrowUpZA className="h-4 w-4" />
-                  <span>Sort Z–A</span>
+                  <span>{t.sortZA}</span>
                 </>
               )}
             </button>
@@ -214,7 +233,7 @@ export const UpcDirectoryPage: React.FC = () => {
                 showAll ? 'bg-[#38E59D] text-[#141414]' : 'bg-[#FAF7F0] dark:bg-[#272433]'
               }`}
             >
-              {showAll ? 'Paginate (25/page)' : `Show All (${filteredItems.length})`}
+              {showAll ? t.paginate : `${t.showAll} (${filteredItems.length})`}
             </button>
           </div>
         </div>
@@ -222,8 +241,10 @@ export const UpcDirectoryPage: React.FC = () => {
         {/* Copy & Export Actions */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-t-2 border-[#141414]/10 dark:border-white/10 pt-4">
           <p className="font-mono-num text-xs font-bold text-[#141414]/70 dark:text-[#FAF7F0]/70">
-            Showing {visibleItems.length} of {filteredItems.length} products
-            {query ? ` matching "${query}"` : ''}
+            {formatMsg(t.showingCount, {
+              visible: visibleItems.length,
+              total: filteredItems.length,
+            })}
           </p>
 
           <div className="flex flex-wrap items-center gap-2.5">
@@ -234,7 +255,7 @@ export const UpcDirectoryPage: React.FC = () => {
               className="pop-btn inline-flex min-h-[42px] items-center gap-1.5 bg-[#FFE600] px-3.5 py-1.5 text-xs font-extrabold text-[#141414] disabled:opacity-50 whitespace-nowrap cursor-pointer"
             >
               <Copy className="h-3.5 w-3.5" />
-              <span>Copy All UPCs</span>
+              <span>{t.copyAllUpcs}</span>
             </button>
 
             <button
@@ -244,7 +265,7 @@ export const UpcDirectoryPage: React.FC = () => {
               className="pop-btn inline-flex min-h-[42px] items-center gap-1.5 bg-[#38E59D] px-3.5 py-1.5 text-xs font-extrabold text-[#141414] disabled:opacity-50 whitespace-nowrap cursor-pointer"
             >
               <Copy className="h-3.5 w-3.5" />
-              <span>Copy Name + UPC</span>
+              <span>{t.copyNameUpc}</span>
             </button>
 
             <button
@@ -254,7 +275,7 @@ export const UpcDirectoryPage: React.FC = () => {
               className="pop-btn inline-flex min-h-[42px] items-center gap-1.5 bg-[#FF4D94] px-3.5 py-1.5 text-xs font-extrabold text-[#141414] disabled:opacity-50 whitespace-nowrap cursor-pointer"
             >
               <Download className="h-3.5 w-3.5" />
-              <span>Export CSV</span>
+              <span>{t.exportCsv}</span>
             </button>
           </div>
         </div>
@@ -271,33 +292,30 @@ export const UpcDirectoryPage: React.FC = () => {
         )}
       </section>
 
-      {/* Clean Product Name | UPC Table (strictly no nutrition/ingredients clutter) */}
+      {/* Product Name | UPC | View QR Code */}
       {filteredItems.length === 0 ? (
         <div className="pop-card-alt bg-white dark:bg-[#1D1B24] p-8 text-center">
-          <p className="font-display text-xl font-extrabold">No matching UPC records</p>
-          <p className="mt-1 text-xs text-[#141414]/70 dark:text-[#FAF7F0]/70">
-            Clear your search to browse all {allDirectoryItems.length} packaged-food records, or look up a new barcode live in the Product Scanner.
-          </p>
+          <p className="font-display text-xl font-extrabold">{t.noDirectoryMatches}</p>
           <div className="mt-4 flex flex-wrap justify-center gap-3">
             <button
               type="button"
               onClick={() => setQuery('')}
               className="pop-btn min-h-[44px] bg-[#FFE600] px-4 py-2 text-xs font-extrabold text-[#141414] cursor-pointer"
             >
-              Clear Search
+              {t.clearSearch}
             </button>
             <button
               type="button"
               onClick={() => navigate(`/scan?upc=${encodeURIComponent(query.trim())}`)}
               className="pop-btn min-h-[44px] bg-[#38E59D] px-4 py-2 text-xs font-extrabold text-[#141414] cursor-pointer"
             >
-              Look Up in Scanner
+              {t.lookUpInScanner}
             </button>
           </div>
         </div>
       ) : (
         <section className="pop-card overflow-hidden bg-white dark:bg-[#1D1B24]">
-          {/* Mobile View: Every Product Name, UPC, and View QR Code button immediately visible */}
+          {/* Mobile View */}
           <div className="divide-y-2 divide-[#141414]/15 dark:divide-white/10 md:hidden">
             {visibleItems.map((item) => {
               const isCopied = copiedCode === item.barcode;
@@ -315,17 +333,16 @@ export const UpcDirectoryPage: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setQrProduct(item)}
-                      aria-label={`View QR code for ${item.name} (UPC ${item.barcode})`}
+                      aria-label={`${t.viewQrCode} — ${item.name} (${item.barcode})`}
                       className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border-2 border-[#141414] bg-[#FFE600] px-3 py-1.5 text-xs font-extrabold text-[#141414] cursor-pointer"
                     >
                       <QrCode className="h-3.5 w-3.5" />
-                      <span>View QR Code</span>
+                      <span>{t.viewQrCode}</span>
                     </button>
 
                     <button
                       type="button"
                       onClick={() => void copyText(item.barcode, '', item.barcode)}
-                      aria-label={`Copy UPC ${item.barcode} for ${item.name}`}
                       className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border-2 border-[#141414] dark:border-[#4A455C] px-3 py-1.5 text-xs font-bold cursor-pointer ${
                         isCopied
                           ? 'bg-[#38E59D] text-[#141414]'
@@ -335,12 +352,12 @@ export const UpcDirectoryPage: React.FC = () => {
                       {isCopied ? (
                         <>
                           <Check className="h-3.5 w-3.5" />
-                          <span>Copied</span>
+                          <span>{t.copied}</span>
                         </>
                       ) : (
                         <>
                           <Copy className="h-3.5 w-3.5" />
-                          <span>Copy UPC</span>
+                          <span>{t.copyUpc}</span>
                         </>
                       )}
                     </button>
@@ -350,7 +367,7 @@ export const UpcDirectoryPage: React.FC = () => {
                       className="inline-flex min-h-[40px] items-center gap-1 rounded-lg border-2 border-[#141414] dark:border-[#4A455C] bg-[#8B5CF6] px-3 py-1.5 text-xs font-bold text-white"
                     >
                       <ScanBarcode className="h-3.5 w-3.5" />
-                      <span>Scan</span>
+                      <span>{t.scanAction}</span>
                     </Link>
                   </div>
                 </div>
@@ -358,19 +375,19 @@ export const UpcDirectoryPage: React.FC = () => {
             })}
           </div>
 
-          {/* Desktop Table View: Product Name | UPC | View QR Code & Actions */}
+          {/* Desktop Table View */}
           <div className="hidden overflow-x-auto md:block">
             <table className="w-full border-collapse text-left">
               <thead>
                 <tr className="border-b-[2.5px] border-[#141414] dark:border-[#3E3A4D] bg-[#FFE600] text-[#141414]">
                   <th className="px-4 py-3.5 font-display text-sm font-extrabold sm:px-5">
-                    Product Name
+                    {t.colProductName}
                   </th>
                   <th className="px-4 py-3.5 font-display text-sm font-extrabold sm:px-5">
-                    UPC
+                    {t.colUpc}
                   </th>
                   <th className="px-4 py-3.5 text-right font-display text-sm font-extrabold sm:px-5">
-                    QR &amp; Actions
+                    {t.colQrActions}
                   </th>
                 </tr>
               </thead>
@@ -382,9 +399,7 @@ export const UpcDirectoryPage: React.FC = () => {
                       key={item.barcode}
                       className="transition-colors hover:bg-[#FAF7F0] dark:hover:bg-[#272433]"
                     >
-                      <td className="px-4 py-3 text-sm font-bold sm:px-5">
-                        {item.name}
-                      </td>
+                      <td className="px-4 py-3 text-sm font-bold sm:px-5">{item.name}</td>
                       <td className="px-4 py-3 font-mono-num text-sm font-bold tracking-wide whitespace-nowrap sm:px-5">
                         {item.barcode}
                       </td>
@@ -393,19 +408,16 @@ export const UpcDirectoryPage: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => setQrProduct(item)}
-                            aria-label={`View QR code for ${item.name} (UPC ${item.barcode})`}
+                            aria-label={`${t.viewQrCode} — ${item.name} (${item.barcode})`}
                             className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border-2 border-[#141414] bg-[#FFE600] px-3 py-1 text-xs font-extrabold text-[#141414] transition-transform hover:-translate-y-0.5 cursor-pointer"
                           >
                             <QrCode className="h-3.5 w-3.5" />
-                            <span>View QR Code</span>
+                            <span>{t.viewQrCode}</span>
                           </button>
 
                           <button
                             type="button"
-                            onClick={() =>
-                              void copyText(item.barcode, '', item.barcode)
-                            }
-                            aria-label={`Copy UPC ${item.barcode} for ${item.name}`}
+                            onClick={() => void copyText(item.barcode, '', item.barcode)}
                             className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border-2 border-[#141414] dark:border-[#4A455C] px-3 py-1 text-xs font-bold transition-colors cursor-pointer ${
                               isCopied
                                 ? 'bg-[#38E59D] text-[#141414]'
@@ -415,12 +427,12 @@ export const UpcDirectoryPage: React.FC = () => {
                             {isCopied ? (
                               <>
                                 <Check className="h-3.5 w-3.5" />
-                                <span>Copied</span>
+                                <span>{t.copied}</span>
                               </>
                             ) : (
                               <>
                                 <Copy className="h-3.5 w-3.5" />
-                                <span>Copy UPC</span>
+                                <span>{t.copyUpc}</span>
                               </>
                             )}
                           </button>
@@ -430,7 +442,7 @@ export const UpcDirectoryPage: React.FC = () => {
                             className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border-2 border-[#141414] dark:border-[#4A455C] bg-[#8B5CF6] px-3 py-1 text-xs font-bold text-white hover:opacity-90"
                           >
                             <ScanBarcode className="h-3.5 w-3.5" />
-                            <span>Scan</span>
+                            <span>{t.scanAction}</span>
                           </Link>
                         </div>
                       </td>
@@ -445,7 +457,7 @@ export const UpcDirectoryPage: React.FC = () => {
           {!showAll && totalPages > 1 && (
             <div className="flex flex-wrap items-center justify-between gap-3 border-t-[2.5px] border-[#141414]/15 dark:border-white/10 bg-[#FAF7F0] dark:bg-[#272433] px-5 py-3.5">
               <p className="font-mono-num text-xs font-bold">
-                Page {safePage} of {totalPages}
+                {formatMsg(t.pageOf, {page: safePage, total: totalPages})}
               </p>
               <div className="flex items-center gap-2">
                 <button
@@ -455,7 +467,7 @@ export const UpcDirectoryPage: React.FC = () => {
                   className="pop-btn inline-flex min-h-[40px] items-center gap-1 bg-white dark:bg-[#1D1B24] px-3 py-1.5 text-xs font-bold disabled:opacity-40 cursor-pointer"
                 >
                   <ChevronLeft className="h-4 w-4" />
-                  <span>Prev</span>
+                  <span>{t.prevPage}</span>
                 </button>
                 <button
                   type="button"
@@ -463,7 +475,7 @@ export const UpcDirectoryPage: React.FC = () => {
                   onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
                   className="pop-btn inline-flex min-h-[40px] items-center gap-1 bg-white dark:bg-[#1D1B24] px-3 py-1.5 text-xs font-bold disabled:opacity-40 cursor-pointer"
                 >
-                  <span>Next</span>
+                  <span>{t.nextPage}</span>
                   <ChevronRight className="h-4 w-4" />
                 </button>
               </div>

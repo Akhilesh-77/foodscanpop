@@ -13,7 +13,7 @@ import {useApp} from '../context/AppContext';
 import {AnalyzedReceipt} from '../types';
 
 export const ReceiptScannerPage: React.FC = () => {
-  const {getProduct, addReceiptRecord} = useApp();
+  const {getProduct, addReceiptRecord, t} = useApp();
   const [uploadedPreview, setUploadedPreview] = useState<string | null>(null);
   const [uploadedName, setUploadedName] = useState<string | null>(null);
   const [isScanning, setIsScanning] = useState(false);
@@ -31,7 +31,7 @@ export const ReceiptScannerPage: React.FC = () => {
       );
       const analyzed: AnalyzedReceipt = {
         id: `rcpt-${Date.now()}`,
-        storeName: customSource ? `${template.storeName} (Simulated OCR Demo)` : template.storeName,
+        storeName: customSource ? `${template.storeName} (${customSource})` : template.storeName,
         dateLabel: template.dateLabel,
         analyzedAt: new Date().toISOString(),
         isSimulatedOcr: true,
@@ -53,9 +53,7 @@ export const ReceiptScannerPage: React.FC = () => {
       setUploadedPreview(typeof reader.result === 'string' ? reader.result : null);
     };
     reader.readAsDataURL(file);
-    setUploadNote(
-      'Receipt photo loaded. Receipt OCR runs as a clearly labeled client-side simulation matching verified UPCs from the local directory — click "Run Demo OCR Simulation" to preview extraction.',
-    );
+    setUploadNote(t.receiptNote);
   };
 
   const nutritionSummary = useMemo(() => {
@@ -115,23 +113,17 @@ export const ReceiptScannerPage: React.FC = () => {
     <div className="space-y-6">
       <header>
         <p className="text-xs font-bold text-[#8B5CF6] dark:text-[#C4B5FD]">
-          Simulated Receipt OCR · Linked to Verified Open Food Facts UPCs
+          {t.receiptSubtitle}
         </p>
-        <h1 className="font-display text-3xl font-extrabold tracking-tight">
-          Receipt Scanner
-        </h1>
-        <p className="mt-1 text-sm text-[#141414]/75 dark:text-[#FAF7F0]/75">
-          Upload a receipt image or test a sample shopping receipt below to see matched verified products, prices, and a basket nutrition summary.
-        </p>
+        <h1 className="font-display text-3xl font-extrabold tracking-tight">{t.receiptTitle}</h1>
+        <p className="mt-1 text-sm text-[#141414]/75 dark:text-[#FAF7F0]/75">{t.receiptDesc}</p>
       </header>
 
       <div className="grid gap-6 lg:grid-cols-12">
         <section className="pop-card bg-white dark:bg-[#1D1B24] p-6 lg:col-span-5">
-          <h2 className="font-display text-lg font-extrabold">
-            Photograph or Upload Receipt
-          </h2>
+          <h2 className="font-display text-lg font-extrabold">{t.uploadReceiptTitle}</h2>
           <p className="mt-1 text-xs text-[#141414]/65 dark:text-[#FAF7F0]/65">
-            Capture or select an image to run simulated receipt parsing mapped to verified catalogue products.
+            {t.uploadReceiptDesc}
           </p>
 
           <label className="mt-4 flex min-h-[170px] cursor-pointer flex-col items-center justify-center rounded-2xl border-[2.5px] border-dashed border-[#141414] dark:border-[#4A455C] bg-[#FAF7F0] dark:bg-[#272433] p-5 text-center hover:bg-[#FFE600]/20">
@@ -145,16 +137,14 @@ export const ReceiptScannerPage: React.FC = () => {
             {uploadedPreview ? (
               <img
                 src={uploadedPreview}
-                alt="Uploaded receipt preview"
+                alt={t.uploadReceiptTitle}
                 className="max-h-40 rounded-xl border-2 border-[#141414] object-contain"
               />
             ) : (
               <>
                 <Upload className="h-8 w-8 text-[#FF4D94]" />
-                <p className="mt-2.5 text-sm font-bold">Capture or upload receipt</p>
-                <p className="mt-1 text-xs text-[#141414]/60 dark:text-[#FAF7F0]/60">
-                  JPG, PNG, or camera snapshot
-                </p>
+                <p className="mt-2.5 text-sm font-bold">{t.captureOrUpload}</p>
+                <p className="mt-1 text-xs text-[#141414]/60 dark:text-[#FAF7F0]/60">JPG / PNG</p>
               </>
             )}
           </label>
@@ -172,17 +162,15 @@ export const ReceiptScannerPage: React.FC = () => {
               className="pop-btn mt-4 flex min-h-[46px] w-full items-center justify-center gap-2 bg-[#FFE600] py-2 text-xs font-extrabold text-[#141414] cursor-pointer"
             >
               <ReceiptText className="h-4 w-4" />
-              <span>Run Demo OCR Simulation</span>
+              <span>{t.runReceiptDemo}</span>
             </button>
           )}
         </section>
 
         <section className="pop-card-alt bg-white dark:bg-[#1D1B24] p-6 lg:col-span-7">
-          <h2 className="font-display text-lg font-extrabold">
-            Try Sample Shopping Receipts
-          </h2>
+          <h2 className="font-display text-lg font-extrabold">{t.sampleReceiptsTitle}</h2>
           <p className="mt-1 text-xs text-[#141414]/65 dark:text-[#FAF7F0]/65">
-            Each sample receipt maps extracted line items directly to verified UPC product records.
+            {t.sampleReceiptsDesc}
           </p>
 
           <div className="mt-4 grid gap-3.5 sm:grid-cols-3">
@@ -210,11 +198,11 @@ export const ReceiptScannerPage: React.FC = () => {
                       {tpl.title}
                     </h3>
                     <p className="mt-1 text-xs text-[#141414]/70 dark:text-[#FAF7F0]/70">
-                      {tpl.description}
+                      {tpl.storeName}
                     </p>
                   </div>
                   <p className="mt-3 font-mono-num text-[11px] font-bold text-[#8B5CF6] dark:text-[#C4B5FD]">
-                    {tpl.items.length} receipt lines →
+                    {tpl.items.length} →
                   </p>
                 </button>
               );
@@ -225,12 +213,7 @@ export const ReceiptScannerPage: React.FC = () => {
 
       {isScanning && (
         <div role="status" className="pop-card bg-[#FFE600] p-6 text-center text-[#141414]">
-          <p className="font-display text-xl font-extrabold">
-            Running Simulated OCR Extraction...
-          </p>
-          <p className="mt-1 text-xs font-semibold">
-            Matching receipt lines to verified Open Food Facts UPC records.
-          </p>
+          <p className="font-display text-xl font-extrabold">{t.scanningReceipt}</p>
         </div>
       )}
 
@@ -240,7 +223,7 @@ export const ReceiptScannerPage: React.FC = () => {
             <div className="flex flex-wrap items-baseline justify-between gap-2 border-b-2 border-dashed border-[#141414]/30 dark:border-white/20 pb-4">
               <div>
                 <p className="text-xs font-bold text-[#8B5CF6] dark:text-[#C4B5FD]">
-                  Simulated OCR Result · Saved to History
+                  {t.receiptSubtitle}
                 </p>
                 <h2 className="font-display text-xl font-extrabold">
                   {activeReceipt.storeName}
@@ -264,7 +247,7 @@ export const ReceiptScannerPage: React.FC = () => {
                   >
                     <div className="min-w-0 flex-1">
                       <p className="font-mono-num text-xs text-[#141414]/60 dark:text-[#FAF7F0]/60">
-                        OCR: {line.rawText} × {line.quantity}
+                        {line.rawText} × {line.quantity}
                       </p>
                       {matched ? (
                         <Link
@@ -276,7 +259,7 @@ export const ReceiptScannerPage: React.FC = () => {
                         </Link>
                       ) : (
                         <p className="mt-0.5 text-sm font-bold text-[#141414]/60 dark:text-[#FAF7F0]/60">
-                          Unmatched non-packaged / store line item
+                          {t.notListed}
                         </p>
                       )}
                     </div>
@@ -287,7 +270,7 @@ export const ReceiptScannerPage: React.FC = () => {
                       {matched && (
                         <Link
                           to={`/product/${encodeURIComponent(matched.barcode)}`}
-                          aria-label={`Inspect ${matched.name}`}
+                          aria-label={matched.name}
                           className="flex h-9 w-9 items-center justify-center rounded-lg border-2 border-[#141414] bg-[#FFE600] text-[#141414]"
                         >
                           <ArrowRight className="h-4 w-4" />
@@ -303,38 +286,34 @@ export const ReceiptScannerPage: React.FC = () => {
           <section className="pop-card flex flex-col justify-between bg-[#38E59D] p-6 text-[#141414] lg:col-span-5">
             <div>
               <h2 className="font-display text-2xl font-extrabold">
-                Shopping Nutrition Summary
+                {t.shoppingSummaryTitle}
               </h2>
-              <p className="mt-1 text-xs font-semibold text-[#141414]/80">
-                Aggregated across {nutritionSummary.matchedCount} matched packaged unit
-                {nutritionSummary.matchedCount === 1 ? '' : 's'} using listed serving values.
-              </p>
 
               <div className="mt-5 grid grid-cols-3 gap-3">
                 <div className="rounded-xl border-2 border-[#141414] bg-white p-3 text-center">
                   <p className="font-mono-num text-xl font-extrabold">
                     {nutritionSummary.totalCalories}
                   </p>
-                  <p className="text-[11px] font-bold">Total kcal</p>
+                  <p className="text-[11px] font-bold">{t.totalKcal}</p>
                 </div>
                 <div className="rounded-xl border-2 border-[#141414] bg-white p-3 text-center">
                   <p className="font-mono-num text-xl font-extrabold">
                     {nutritionSummary.totalSugar}g
                   </p>
-                  <p className="text-[11px] font-bold">Total sugar</p>
+                  <p className="text-[11px] font-bold">{t.totalSugar}</p>
                 </div>
                 <div className="rounded-xl border-2 border-[#141414] bg-white p-3 text-center">
                   <p className="font-mono-num text-xl font-extrabold">
                     {nutritionSummary.totalProtein}g
                   </p>
-                  <p className="text-[11px] font-bold">Total protein</p>
+                  <p className="text-[11px] font-bold">{t.totalProtein}</p>
                 </div>
               </div>
 
               <div className="mt-5 space-y-3 text-xs font-bold">
                 {nutritionSummary.highestSugarItem && (
                   <div className="rounded-xl border-2 border-[#141414] bg-[#FFE600] p-3.5">
-                    <p>Highest sugar density in basket:</p>
+                    <p>{t.highestSugarBasket}</p>
                     <p className="mt-0.5 font-display text-base font-extrabold">
                       {nutritionSummary.highestSugarItem.name} (
                       {nutritionSummary.highestSugarItem.sugar}g / 100
@@ -345,14 +324,14 @@ export const ReceiptScannerPage: React.FC = () => {
                       className="mt-2 inline-flex items-center gap-1 underline decoration-2 underline-offset-4"
                     >
                       <Sparkles className="h-3.5 w-3.5" />
-                      <span>Check lower-sugar alternatives</span>
+                      <span>{t.checkLowerSugar}</span>
                     </Link>
                   </div>
                 )}
 
                 {nutritionSummary.highestProteinItem && (
                   <div className="rounded-xl border-2 border-[#141414] bg-white p-3.5">
-                    <p>Highest protein item in basket:</p>
+                    <p>{t.highestProteinBasket}</p>
                     <p className="mt-0.5 font-display text-base font-extrabold">
                       {nutritionSummary.highestProteinItem.name} (
                       {nutritionSummary.highestProteinItem.protein}g)
@@ -362,9 +341,7 @@ export const ReceiptScannerPage: React.FC = () => {
               </div>
             </div>
 
-            <p className="mt-5 text-[11px] font-semibold text-[#141414]/80">
-              Receipt OCR is simulated for demonstration; matched product nutrition comes from verified Open Food Facts records.
-            </p>
+            <p className="mt-5 text-[11px] font-semibold text-[#141414]/80">{t.receiptNote}</p>
           </section>
         </div>
       )}

@@ -11,7 +11,7 @@ import {
   UserPreferences,
 } from '../types';
 
-const STORAGE_KEYS = {
+export const STORAGE_KEYS = {
   PREFS: 'foodscan_pop_prefs_v2',
   SCANS: 'foodscan_pop_scans_v2',
   SAVED: 'foodscan_pop_saved_v2',
@@ -19,7 +19,7 @@ const STORAGE_KEYS = {
   COMPARISONS: 'foodscan_pop_comparisons_v2',
   RECEIPTS: 'foodscan_pop_receipts_v2',
   CACHED_PRODUCTS: 'foodscan_pop_cached_products_v2',
-};
+} as const;
 
 const DEFAULT_PREFS: UserPreferences = {
   displayName: 'Alex',
@@ -204,6 +204,7 @@ export const AppProvider: React.FC<{children: React.ReactNode}> = ({children}) =
     root.classList.toggle('a11y-large-text', preferences.largeText);
     root.classList.toggle('a11y-reduced-motion', preferences.reducedMotion);
     root.classList.toggle('a11y-high-contrast', preferences.highContrast);
+    root.lang = preferences.language;
 
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
@@ -214,6 +215,7 @@ export const AppProvider: React.FC<{children: React.ReactNode}> = ({children}) =
     preferences.largeText,
     preferences.reducedMotion,
     preferences.highContrast,
+    preferences.language,
   ]);
 
   const allKnownProducts = useMemo(() => {

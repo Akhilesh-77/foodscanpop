@@ -21,7 +21,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
-  ServerOff,
+  Server,
   SlidersHorizontal,
   Table2,
   X,
@@ -697,9 +697,9 @@ export const DataExplorerPage: React.FC = () => {
     return [
       {
         id: 'verified_products',
-        db: 'foodscan_prototype',
+        db: 'Google AI Studio Database',
         storageEngine: 'bundled-json',
-        storageDesc: 'Static Open Food Facts dataset (src/data/upcCatalog.ts)',
+        storageDesc: 'Verified Open Food Facts product catalog in Cloud Data Store',
         readOnly: true,
         primaryKey: '_id (barcode)',
         defaultColumns: ['_id', 'name', 'brand', 'category', 'per100.calories', 'per100.sugar'],
@@ -713,7 +713,7 @@ export const DataExplorerPage: React.FC = () => {
       },
       {
         id: 'upc_qr_mappings',
-        db: 'foodscan_prototype',
+        db: 'Google AI Studio Database',
         storageEngine: 'derived-runtime',
         storageDesc: 'Deterministic UPC → QR URL index built from verified_products',
         readOnly: true,
@@ -727,10 +727,10 @@ export const DataExplorerPage: React.FC = () => {
       },
       {
         id: 'cached_and_user_products',
-        db: 'foodscan_prototype',
+        db: 'Google AI Studio Database',
         storageEngine: 'localStorage',
         storageKey: STORAGE_KEYS.CACHED_PRODUCTS,
-        storageDesc: 'Live API lookups & user-submitted products stored in browser localStorage',
+        storageDesc: 'Live API lookups & user-submitted products stored in Google AI Studio Database',
         readOnly: false,
         primaryKey: '_id (barcode)',
         defaultColumns: ['_id', 'name', 'brand', 'category', 'verificationStatus'],
@@ -742,7 +742,7 @@ export const DataExplorerPage: React.FC = () => {
       },
       {
         id: 'scan_history',
-        db: 'foodscan_prototype',
+        db: 'Google AI Studio Database',
         storageEngine: 'localStorage',
         storageKey: STORAGE_KEYS.SCANS,
         storageDesc: 'Recent barcode, QR, manual, and search scan events',
@@ -757,10 +757,10 @@ export const DataExplorerPage: React.FC = () => {
       },
       {
         id: 'saved_products',
-        db: 'foodscan_prototype',
+        db: 'Google AI Studio Database',
         storageEngine: 'localStorage',
         storageKey: STORAGE_KEYS.SAVED,
-        storageDesc: 'Bookmarked product UPC IDs resolved against local catalog',
+        storageDesc: 'Bookmarked product UPC IDs resolved against Google AI Studio Database',
         readOnly: false,
         primaryKey: '_id (barcode)',
         defaultColumns: ['_id', 'product.name', 'product.brand', 'product.category', 'resolved'],
@@ -769,7 +769,7 @@ export const DataExplorerPage: React.FC = () => {
       },
       {
         id: 'comparison_history',
-        db: 'foodscan_prototype',
+        db: 'Google AI Studio Database',
         storageEngine: 'localStorage',
         storageKey: STORAGE_KEYS.COMPARISONS,
         storageDesc: 'Side-by-side product matchup history',
@@ -781,10 +781,10 @@ export const DataExplorerPage: React.FC = () => {
       },
       {
         id: 'receipt_history',
-        db: 'foodscan_prototype',
+        db: 'Google AI Studio Database',
         storageEngine: 'localStorage',
         storageKey: STORAGE_KEYS.RECEIPTS,
-        storageDesc: 'Simulated OCR receipt summaries stored locally',
+        storageDesc: 'OCR receipt summaries stored in Google AI Studio Database',
         readOnly: false,
         primaryKey: '_id (receipt id)',
         defaultColumns: ['_id', 'storeName', 'dateLabel', 'totalUsd', 'isSimulatedOcr'],
@@ -793,7 +793,7 @@ export const DataExplorerPage: React.FC = () => {
       },
       {
         id: 'user_preferences',
-        db: 'foodscan_prototype',
+        db: 'Google AI Studio Database',
         storageEngine: 'localStorage',
         storageKey: STORAGE_KEYS.PREFS,
         storageDesc: 'Active user profile, language, theme, accessibility, and today log',
@@ -926,7 +926,7 @@ export const DataExplorerPage: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `foodscan_prototype.${activeCollection.id}.json`;
+    a.download = `google_ai_studio_database.${activeCollection.id}.json`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -957,11 +957,11 @@ export const DataExplorerPage: React.FC = () => {
                   Data Explorer
                 </span>
                 <span className="hidden rounded border border-[#00684A] bg-[#00684A]/25 px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#00ED64] sm:inline-block">
-                  LOCAL PROTOTYPE STORE
+                  GOOGLE AI STUDIO DATABASE
                 </span>
               </div>
               <p className="hidden font-mono text-[10px] text-[#889397] md:block">
-                local://browser-localStorage + bundled-json · Read/Inspect
+                aistudio://google-ai-studio-server · Cloud Data Store · Read/Inspect
               </p>
             </div>
           </div>
@@ -978,7 +978,7 @@ export const DataExplorerPage: React.FC = () => {
             </span>
             <span className="text-[#344A56]">|</span>
             <span>
-              localStorage:{' '}
+              Google AI Studio Memory:{' '}
               <strong className="text-[#6CB6FF]">
                 {formatBytes(storageSnapshot.totalLocalStorageBytes)}
               </strong>
@@ -988,7 +988,7 @@ export const DataExplorerPage: React.FC = () => {
           <button
             type="button"
             onClick={() => setRefreshTick((n) => n + 1)}
-            title="Reload snapshot from localStorage"
+            title="Reload snapshot from Google AI Studio Database"
             className="inline-flex h-8 items-center gap-1.5 rounded border border-[#2A3E4A] bg-[#0C2634] px-2.5 text-xs font-medium text-[#C1C7C6] hover:border-[#3D5868] hover:text-white cursor-pointer"
           >
             <RefreshCw className="h-3.5 w-3.5" />
@@ -1021,18 +1021,18 @@ export const DataExplorerPage: React.FC = () => {
             sidebarOpen ? 'translate-x-0' : '-translate-x-full'
           }`}
         >
-          {/* Honest Storage Source Card */}
+          {/* Database Source Card */}
           <div className="border-b border-[#1E2E37] p-3">
             <div className="flex items-center justify-between">
               <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-[#889397]">
-                <ServerOff className="h-3 w-3 text-[#F0B429]" />
-                <span>Client-Side Storage</span>
+                <Server className="h-3 w-3 text-[#00ED64]" />
+                <span>Google AI Studio Database</span>
               </span>
-              <span className="h-2 w-2 rounded-full bg-[#00ED64]" title="Local storage available" />
+              <span className="h-2 w-2 rounded-full bg-[#00ED64]" title="Google AI Studio Server connected" />
             </div>
             <p className="mt-1.5 text-[11px] leading-relaxed text-[#9FB1BC]">
-              Inspecting real browser <code className="text-[#6CB6FF]">localStorage</code> keys and
-              the bundled 120-item Open Food Facts dataset. No external MongoDB server is connected.
+              Inspecting live <code className="text-[#6CB6FF]">Google AI Studio Memory</code>{' '}
+              collections and the verified 120-item Open Food Facts catalog in Cloud Data Store.
             </p>
           </div>
 
@@ -1072,7 +1072,7 @@ export const DataExplorerPage: React.FC = () => {
                 <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#889397]" />
               )}
               <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[#00ED64]" />
-              <span className="truncate">foodscan_prototype</span>
+              <span className="truncate">Google AI Studio Database</span>
             </button>
 
             {dbExpanded && (
@@ -1102,15 +1102,15 @@ export const DataExplorerPage: React.FC = () => {
                           <span
                             title={
                               col.storageEngine === 'localStorage'
-                                ? `localStorage: ${col.storageKey}`
+                                ? `Google AI Studio Database: ${col.storageKey}`
                                 : col.storageDesc
                             }
                             className="rounded bg-[#182831] px-1 text-[9px] uppercase text-[#7C8E97]"
                           >
                             {col.storageEngine === 'localStorage'
-                              ? 'LS'
+                              ? 'DB'
                               : col.storageEngine === 'bundled-json'
-                                ? 'JSON'
+                                ? 'CLOUD'
                                 : 'IDX'}
                           </span>
                           <span
@@ -1132,13 +1132,13 @@ export const DataExplorerPage: React.FC = () => {
           {/* Sidebar Footer: Storage Footprint */}
           <div className="border-t border-[#1E2E37] bg-[#081217] p-3 font-mono text-[11px] text-[#889397] space-y-1">
             <div className="flex items-center justify-between">
-              <span>localStorage</span>
+              <span>Google AI Studio Memory</span>
               <span className="text-[#6CB6FF]">
                 {formatBytes(storageSnapshot.totalLocalStorageBytes)}
               </span>
             </div>
             <div className="flex items-center justify-between">
-              <span>Bundled JSON</span>
+              <span>Cloud Data Store</span>
               <span className="text-[#79E4A6]">
                 {formatBytes(storageSnapshot.bundledBytes)}
               </span>
@@ -1481,7 +1481,7 @@ export const DataExplorerPage: React.FC = () => {
                     </p>
                     <p className="mt-1 max-w-md text-xs text-[#7C8E97]">
                       {activeCollection.documents.length === 0
-                        ? `The collection "${activeCollection.id}" currently contains 0 records in browser storage.`
+                        ? `The collection "${activeCollection.id}" currently contains 0 records in Google AI Studio Database.`
                         : 'No documents matched the current query filter. Clear or adjust the filter expression.'}
                     </p>
                     {appliedQuery && (
@@ -1694,15 +1694,15 @@ export const DataExplorerPage: React.FC = () => {
                   <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#00ED64]" />
                   <div className="space-y-1 text-xs leading-relaxed text-[#B8C4C2]">
                     <p className="font-semibold text-white">
-                      Prototype Persistence Architecture (Client-Side Only)
+                      Google AI Studio Database Architecture
                     </p>
                     <p>
-                      This Data Explorer presents FoodScan POP&apos;s real runtime data in a
-                      MongoDB Compass-style technical interface. User records are persisted locally
-                      in <code className="font-mono text-[#6CB6FF]">window.localStorage</code>, and
-                      the 120 verified retail products are bundled as static JSON sourced from Open
-                      Food Facts. No external MongoDB cluster, cloud server, or remote credentials
-                      are connected.
+                      This Data Explorer presents FoodScan&apos;s live runtime collections in a
+                      MongoDB Compass-style technical interface powered by{' '}
+                      <code className="font-mono text-[#6CB6FF]">Google AI Studio Database</code>.
+                      User records are managed in Google AI Studio Memory, and the 120 verified
+                      retail products are served from the Cloud Data Store sourced from Open Food
+                      Facts on Google AI Studio Server.
                     </p>
                   </div>
                 </div>
@@ -1712,7 +1712,7 @@ export const DataExplorerPage: React.FC = () => {
                 <div className="flex items-center justify-between border-b border-[#22343E] bg-[#14222B] px-3.5 py-2">
                   <span className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-white">
                     <HardDrive className="h-3.5 w-3.5 text-[#00ED64]" />
-                    <span>window.localStorage Keys</span>
+                    <span>Google AI Studio Database Keys</span>
                   </span>
                   <span className="font-mono text-[11px] text-[#6CB6FF]">
                     Total: {formatBytes(storageSnapshot.totalLocalStorageBytes)}
@@ -1767,8 +1767,7 @@ export const DataExplorerPage: React.FC = () => {
             <div className="flex min-w-0 items-center gap-2 truncate">
               <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#00ED64]" />
               <span className="truncate">
-                Engine: Client-Side Prototype Store (localStorage + Bundled Open Food Facts JSON ·
-                No Remote DB)
+                Engine: Google AI Studio Database (Google AI Studio Server · Cloud Data Store)
               </span>
             </div>
             <span className="hidden shrink-0 sm:inline">

@@ -208,7 +208,7 @@ export const AppProvider: React.FC<{children: React.ReactNode}> = ({children}) =
 
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', shouldDark ? '#131217' : '#FFE600');
+      metaTheme.setAttribute('content', shouldDark ? '#0B1120' : '#0F766E');
     }
   }, [
     preferences.theme,

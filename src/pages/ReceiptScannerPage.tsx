@@ -112,21 +112,25 @@ export const ReceiptScannerPage: React.FC = () => {
   return (
     <div className="space-y-6">
       <header>
-        <p className="text-xs font-bold text-[#8B5CF6] dark:text-[#C4B5FD]">
+        <p className="text-xs font-semibold text-teal-700 dark:text-teal-400">
           {t.receiptSubtitle}
         </p>
-        <h1 className="font-display text-3xl font-extrabold tracking-tight">{t.receiptTitle}</h1>
-        <p className="mt-1 text-sm text-[#141414]/75 dark:text-[#FAF7F0]/75">{t.receiptDesc}</p>
+        <h1 className="mt-0.5 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl">
+          {t.receiptTitle}
+        </h1>
+        <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">{t.receiptDesc}</p>
       </header>
 
       <div className="grid gap-6 lg:grid-cols-12">
-        <section className="pop-card bg-white dark:bg-[#1D1B24] p-6 lg:col-span-5">
-          <h2 className="font-display text-lg font-extrabold">{t.uploadReceiptTitle}</h2>
-          <p className="mt-1 text-xs text-[#141414]/65 dark:text-[#FAF7F0]/65">
+        <section className="fs-card p-6 lg:col-span-5">
+          <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
+            {t.uploadReceiptTitle}
+          </h2>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
             {t.uploadReceiptDesc}
           </p>
 
-          <label className="mt-4 flex min-h-[170px] cursor-pointer flex-col items-center justify-center rounded-2xl border-[2.5px] border-dashed border-[#141414] dark:border-[#4A455C] bg-[#FAF7F0] dark:bg-[#272433] p-5 text-center hover:bg-[#FFE600]/20">
+          <label className="mt-4 flex min-h-[170px] cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-300 bg-slate-50 p-5 text-center transition-colors hover:border-teal-500 hover:bg-teal-50/40 dark:border-slate-700 dark:bg-slate-900/70">
             <input
               type="file"
               accept="image/*"
@@ -138,19 +142,21 @@ export const ReceiptScannerPage: React.FC = () => {
               <img
                 src={uploadedPreview}
                 alt={t.uploadReceiptTitle}
-                className="max-h-40 rounded-xl border-2 border-[#141414] object-contain"
+                className="max-h-40 rounded-xl border border-slate-200 object-contain"
               />
             ) : (
               <>
-                <Upload className="h-8 w-8 text-[#FF4D94]" />
-                <p className="mt-2.5 text-sm font-bold">{t.captureOrUpload}</p>
-                <p className="mt-1 text-xs text-[#141414]/60 dark:text-[#FAF7F0]/60">JPG / PNG</p>
+                <Upload className="h-7 w-7 text-teal-700 dark:text-teal-400" />
+                <p className="mt-2.5 text-sm font-semibold text-slate-800 dark:text-slate-200">
+                  {t.captureOrUpload}
+                </p>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">JPG / PNG</p>
               </>
             )}
           </label>
 
           {uploadNote && (
-            <p className="mt-3 rounded-xl border-2 border-[#141414] bg-[#FFF59D] p-3 text-xs font-semibold leading-relaxed text-[#141414]">
+            <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-relaxed text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
               {uploadNote}
             </p>
           )}
@@ -159,7 +165,7 @@ export const ReceiptScannerPage: React.FC = () => {
             <button
               type="button"
               onClick={() => runSimulatedReceiptAnalysis(SAMPLE_RECEIPTS[0], uploadedName)}
-              className="pop-btn mt-4 flex min-h-[46px] w-full items-center justify-center gap-2 bg-[#FFE600] py-2 text-xs font-extrabold text-[#141414] cursor-pointer"
+              className="mt-4 flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-teal-700 py-2 text-xs font-semibold text-white transition-colors hover:bg-teal-800 dark:bg-teal-600 cursor-pointer"
             >
               <ReceiptText className="h-4 w-4" />
               <span>{t.runReceiptDemo}</span>
@@ -167,77 +173,72 @@ export const ReceiptScannerPage: React.FC = () => {
           )}
         </section>
 
-        <section className="pop-card-alt bg-white dark:bg-[#1D1B24] p-6 lg:col-span-7">
-          <h2 className="font-display text-lg font-extrabold">{t.sampleReceiptsTitle}</h2>
-          <p className="mt-1 text-xs text-[#141414]/65 dark:text-[#FAF7F0]/65">
+        <section className="fs-card p-6 lg:col-span-7">
+          <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
+            {t.sampleReceiptsTitle}
+          </h2>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
             {t.sampleReceiptsDesc}
           </p>
 
           <div className="mt-4 grid gap-3.5 sm:grid-cols-3">
-            {SAMPLE_RECEIPTS.map((tpl) => {
-              const badgeColor =
-                tpl.accent === 'pink'
-                  ? 'bg-[#FF4D94]'
-                  : tpl.accent === 'mint'
-                    ? 'bg-[#38E59D]'
-                    : 'bg-[#FFE600]';
-              return (
-                <button
-                  key={tpl.id}
-                  type="button"
-                  onClick={() => runSimulatedReceiptAnalysis(tpl)}
-                  className="flex flex-col justify-between rounded-2xl border-[2.5px] border-[#141414] dark:border-[#4A455C] bg-[#FAF7F0] dark:bg-[#272433] p-4 text-left shadow-[3px_3px_0px_#141414] transition-transform hover:-translate-y-1 cursor-pointer"
-                >
-                  <div>
-                    <div
-                      className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border-2 border-[#141414] text-[#141414] ${badgeColor}`}
-                    >
-                      <FileText className="h-5 w-5" />
-                    </div>
-                    <h3 className="mt-3 font-display text-base font-extrabold leading-tight">
-                      {tpl.title}
-                    </h3>
-                    <p className="mt-1 text-xs text-[#141414]/70 dark:text-[#FAF7F0]/70">
-                      {tpl.storeName}
-                    </p>
+            {SAMPLE_RECEIPTS.map((tpl) => (
+              <button
+                key={tpl.id}
+                type="button"
+                onClick={() => runSimulatedReceiptAnalysis(tpl)}
+                className="flex flex-col justify-between rounded-xl border border-slate-200 bg-slate-50/80 p-4 text-left transition-colors hover:border-teal-500 hover:bg-teal-50/40 dark:border-slate-800 dark:bg-slate-900/70 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <div>
+                  <div className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-teal-50 text-teal-700 dark:bg-teal-950/60 dark:text-teal-300">
+                    <FileText className="h-4 w-4" />
                   </div>
-                  <p className="mt-3 font-mono-num text-[11px] font-bold text-[#8B5CF6] dark:text-[#C4B5FD]">
-                    {tpl.items.length} →
+                  <h3 className="mt-3 font-display text-sm font-bold leading-tight text-slate-900 dark:text-white">
+                    {tpl.title}
+                  </h3>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                    {tpl.storeName}
                   </p>
-                </button>
-              );
-            })}
+                </div>
+                <p className="mt-3 font-mono-num text-[11px] font-semibold text-teal-700 dark:text-teal-400">
+                  {tpl.items.length} →
+                </p>
+              </button>
+            ))}
           </div>
         </section>
       </div>
 
       {isScanning && (
-        <div role="status" className="pop-card bg-[#FFE600] p-6 text-center text-[#141414]">
-          <p className="font-display text-xl font-extrabold">{t.scanningReceipt}</p>
+        <div
+          role="status"
+          className="rounded-2xl border border-teal-200 bg-teal-50 p-6 text-center text-teal-900 dark:border-teal-800 dark:bg-teal-950/40 dark:text-teal-200"
+        >
+          <p className="font-display text-lg font-bold">{t.scanningReceipt}</p>
         </div>
       )}
 
       {activeReceipt && nutritionSummary && (
         <div className="grid gap-6 lg:grid-cols-12">
-          <section className="pop-card bg-white dark:bg-[#1D1B24] p-6 lg:col-span-7">
-            <div className="flex flex-wrap items-baseline justify-between gap-2 border-b-2 border-dashed border-[#141414]/30 dark:border-white/20 pb-4">
+          <section className="fs-card p-6 lg:col-span-7">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-dashed border-slate-300 pb-4 dark:border-slate-700">
               <div>
-                <p className="text-xs font-bold text-[#8B5CF6] dark:text-[#C4B5FD]">
+                <p className="text-xs font-semibold text-teal-700 dark:text-teal-400">
                   {t.receiptSubtitle}
                 </p>
-                <h2 className="font-display text-xl font-extrabold">
+                <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
                   {activeReceipt.storeName}
                 </h2>
-                <p className="font-mono-num text-xs text-[#141414]/65 dark:text-[#FAF7F0]/65">
+                <p className="font-mono-num text-xs text-slate-500 dark:text-slate-400">
                   {activeReceipt.dateLabel}
                 </p>
               </div>
-              <p className="font-mono-num text-2xl font-extrabold">
+              <p className="font-mono-num text-xl font-bold text-slate-900 dark:text-white">
                 ${activeReceipt.totalUsd.toFixed(2)}
               </p>
             </div>
 
-            <ul className="mt-4 divide-y-2 divide-[#141414]/10 dark:divide-white/10">
+            <ul className="mt-4 divide-y divide-slate-100 dark:divide-slate-800">
               {activeReceipt.items.map((line, i) => {
                 const matched = line.productId ? getProduct(line.productId) : null;
                 return (
@@ -246,32 +247,30 @@ export const ReceiptScannerPage: React.FC = () => {
                     className="flex flex-wrap items-center justify-between gap-3 py-3"
                   >
                     <div className="min-w-0 flex-1">
-                      <p className="font-mono-num text-xs text-[#141414]/60 dark:text-[#FAF7F0]/60">
+                      <p className="font-mono-num text-xs text-slate-500 dark:text-slate-400">
                         {line.rawText} × {line.quantity}
                       </p>
                       {matched ? (
                         <Link
                           to={`/product/${encodeURIComponent(matched.barcode)}`}
-                          className="mt-0.5 inline-flex items-center gap-1.5 font-display text-base font-extrabold hover:underline"
+                          className="mt-0.5 inline-flex items-center gap-1.5 font-display text-sm font-bold text-slate-900 hover:text-teal-700 hover:underline dark:text-white"
                         >
-                          <CheckCircle2 className="h-4 w-4 shrink-0 text-[#15803D] dark:text-[#38E59D]" />
+                          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
                           <span>{matched.name}</span>
                         </Link>
                       ) : (
-                        <p className="mt-0.5 text-sm font-bold text-[#141414]/60 dark:text-[#FAF7F0]/60">
-                          {t.notListed}
-                        </p>
+                        <p className="mt-0.5 text-sm font-medium text-slate-400">{t.notListed}</p>
                       )}
                     </div>
                     <div className="flex items-center gap-3">
-                      <span className="font-mono-num text-sm font-extrabold">
+                      <span className="font-mono-num text-sm font-semibold text-slate-900 dark:text-white">
                         ${line.priceUsd.toFixed(2)}
                       </span>
                       {matched && (
                         <Link
                           to={`/product/${encodeURIComponent(matched.barcode)}`}
                           aria-label={matched.name}
-                          className="flex h-9 w-9 items-center justify-center rounded-lg border-2 border-[#141414] bg-[#FFE600] text-[#141414]"
+                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-teal-700 hover:bg-teal-50 dark:border-slate-700 dark:bg-slate-800 dark:text-teal-400"
                         >
                           <ArrowRight className="h-4 w-4" />
                         </Link>
@@ -283,45 +282,49 @@ export const ReceiptScannerPage: React.FC = () => {
             </ul>
           </section>
 
-          <section className="pop-card flex flex-col justify-between bg-[#38E59D] p-6 text-[#141414] lg:col-span-5">
+          <section className="flex flex-col justify-between rounded-2xl border border-teal-200 bg-teal-50/75 p-6 text-slate-900 dark:border-teal-800/70 dark:bg-teal-950/35 dark:text-slate-100 lg:col-span-5">
             <div>
-              <h2 className="font-display text-2xl font-extrabold">
-                {t.shoppingSummaryTitle}
-              </h2>
+              <h2 className="font-display text-lg font-bold">{t.shoppingSummaryTitle}</h2>
 
-              <div className="mt-5 grid grid-cols-3 gap-3">
-                <div className="rounded-xl border-2 border-[#141414] bg-white p-3 text-center">
-                  <p className="font-mono-num text-xl font-extrabold">
+              <div className="mt-4 grid grid-cols-3 gap-2.5">
+                <div className="rounded-xl border border-slate-200/80 bg-white p-3 text-center dark:border-slate-800 dark:bg-slate-900">
+                  <p className="font-mono-num text-lg font-bold text-slate-900 dark:text-white">
                     {nutritionSummary.totalCalories}
                   </p>
-                  <p className="text-[11px] font-bold">{t.totalKcal}</p>
+                  <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    {t.totalKcal}
+                  </p>
                 </div>
-                <div className="rounded-xl border-2 border-[#141414] bg-white p-3 text-center">
-                  <p className="font-mono-num text-xl font-extrabold">
+                <div className="rounded-xl border border-slate-200/80 bg-white p-3 text-center dark:border-slate-800 dark:bg-slate-900">
+                  <p className="font-mono-num text-lg font-bold text-slate-900 dark:text-white">
                     {nutritionSummary.totalSugar}g
                   </p>
-                  <p className="text-[11px] font-bold">{t.totalSugar}</p>
+                  <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    {t.totalSugar}
+                  </p>
                 </div>
-                <div className="rounded-xl border-2 border-[#141414] bg-white p-3 text-center">
-                  <p className="font-mono-num text-xl font-extrabold">
+                <div className="rounded-xl border border-slate-200/80 bg-white p-3 text-center dark:border-slate-800 dark:bg-slate-900">
+                  <p className="font-mono-num text-lg font-bold text-slate-900 dark:text-white">
                     {nutritionSummary.totalProtein}g
                   </p>
-                  <p className="text-[11px] font-bold">{t.totalProtein}</p>
+                  <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    {t.totalProtein}
+                  </p>
                 </div>
               </div>
 
-              <div className="mt-5 space-y-3 text-xs font-bold">
+              <div className="mt-4 space-y-3 text-xs">
                 {nutritionSummary.highestSugarItem && (
-                  <div className="rounded-xl border-2 border-[#141414] bg-[#FFE600] p-3.5">
-                    <p>{t.highestSugarBasket}</p>
-                    <p className="mt-0.5 font-display text-base font-extrabold">
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100">
+                    <p className="font-semibold">{t.highestSugarBasket}</p>
+                    <p className="mt-0.5 font-display text-sm font-bold">
                       {nutritionSummary.highestSugarItem.name} (
                       {nutritionSummary.highestSugarItem.sugar}g / 100
                       {nutritionSummary.highestSugarItem.unit})
                     </p>
                     <Link
                       to={`/alternatives?for=${encodeURIComponent(nutritionSummary.highestSugarItem.barcode)}`}
-                      className="mt-2 inline-flex items-center gap-1 underline decoration-2 underline-offset-4"
+                      className="mt-2 inline-flex items-center gap-1 font-semibold text-teal-800 underline dark:text-teal-300"
                     >
                       <Sparkles className="h-3.5 w-3.5" />
                       <span>{t.checkLowerSugar}</span>
@@ -330,9 +333,11 @@ export const ReceiptScannerPage: React.FC = () => {
                 )}
 
                 {nutritionSummary.highestProteinItem && (
-                  <div className="rounded-xl border-2 border-[#141414] bg-white p-3.5">
-                    <p>{t.highestProteinBasket}</p>
-                    <p className="mt-0.5 font-display text-base font-extrabold">
+                  <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
+                    <p className="font-semibold text-slate-600 dark:text-slate-400">
+                      {t.highestProteinBasket}
+                    </p>
+                    <p className="mt-0.5 font-display text-sm font-bold text-slate-900 dark:text-white">
                       {nutritionSummary.highestProteinItem.name} (
                       {nutritionSummary.highestProteinItem.protein}g)
                     </p>
@@ -341,7 +346,9 @@ export const ReceiptScannerPage: React.FC = () => {
               </div>
             </div>
 
-            <p className="mt-5 text-[11px] font-semibold text-[#141414]/80">{t.receiptNote}</p>
+            <p className="mt-5 text-[11px] leading-relaxed text-slate-600 dark:text-slate-400">
+              {t.receiptNote}
+            </p>
           </section>
         </div>
       )}

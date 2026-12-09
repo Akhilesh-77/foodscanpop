@@ -1,22 +1,32 @@
 import React from 'react';
+import {Apple, Leaf, ShieldCheck, Sparkles} from 'lucide-react';
 import {UserPreferences} from '../types';
 
 export const BrandLogo: React.FC<{compact?: boolean}> = ({compact = false}) => (
   <div className="flex items-center gap-2.5 shrink-0 whitespace-nowrap">
-    <div className="flex h-10 w-10 items-center justify-center rounded-[12px_6px_12px_8px] border-[2.5px] border-[#141414] bg-[#FFE600] shadow-[3px_3px_0px_#141414] shrink-0">
-      <svg viewBox="0 0 36 36" className="h-6 w-6" aria-hidden="true">
-        <rect x="4" y="6" width="4" height="24" rx="1" fill="#141414" />
-        <rect x="10" y="6" width="2.5" height="24" rx="1" fill="#141414" />
-        <rect x="15" y="6" width="5" height="24" rx="1" fill="#8B5CF6" />
-        <rect x="22" y="6" width="3" height="24" rx="1" fill="#141414" />
-        <rect x="27" y="6" width="5" height="24" rx="1" fill="#38E59D" stroke="#141414" strokeWidth="1.5" />
-        <rect x="2" y="16" width="32" height="4.5" rx="2" fill="#FF4D94" stroke="#141414" strokeWidth="1.5" />
+    <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-teal-700 text-white shadow-xs dark:bg-teal-600 shrink-0">
+      <svg viewBox="0 0 28 28" className="h-5 w-5" fill="none" aria-hidden="true">
+        <path
+          d="M5 9V6.5C5 5.67 5.67 5 6.5 5H9M19 5H21.5C22.33 5 23 5.67 23 6.5V9M23 19V21.5C23 22.33 22.33 23 21.5 23H19M9 23H6.5C5.67 23 5 22.33 5 21.5V19"
+          stroke="currentColor"
+          strokeWidth="2.1"
+          strokeLinecap="round"
+        />
+        <rect x="8.5" y="9" width="2" height="10" rx="0.8" fill="currentColor" />
+        <rect x="12.5" y="9" width="1.6" height="10" rx="0.8" fill="currentColor" />
+        <rect x="16" y="9" width="2.4" height="10" rx="0.8" fill="currentColor" />
+        <line x1="6" y1="14" x2="22" y2="14" stroke="#5EEAD4" strokeWidth="1.8" strokeLinecap="round" />
       </svg>
     </div>
     {!compact && (
-      <span className="font-display text-xl font-extrabold tracking-tight text-[#141414] dark:text-[#FAF7F0]">
-        FoodScan <span className="text-[#FF4D94]">POP</span>
-      </span>
+      <div className="flex flex-col leading-none">
+        <span className="font-display text-lg font-extrabold tracking-tight text-slate-900 dark:text-white">
+          FoodScan
+        </span>
+        <span className="text-[10px] font-medium tracking-wide text-slate-500 dark:text-slate-400">
+          Health Analyzer
+        </span>
+      </div>
     )}
   </div>
 );
@@ -26,62 +36,26 @@ export const UserAvatar: React.FC<{
   size?: 'sm' | 'md' | 'lg';
 }> = ({avatarId, size = 'md'}) => {
   const dims =
-    size === 'sm' ? 'h-9 w-9' : size === 'lg' ? 'h-16 w-16' : 'h-11 w-11';
+    size === 'sm' ? 'h-9 w-9' : size === 'lg' ? 'h-14 w-14' : 'h-11 w-11';
+  const iconDims =
+    size === 'sm' ? 'h-4 w-4' : size === 'lg' ? 'h-6 w-6' : 'h-5 w-5';
 
-  const bgMap: Record<UserPreferences['avatarId'], string> = {
-    zap: 'bg-[#FFE600]',
-    berry: 'bg-[#FF4D94]',
-    avocado: 'bg-[#38E59D]',
-    bolt: 'bg-[#8B5CF6]',
+  const styleMap: Record<UserPreferences['avatarId'], string> = {
+    zap: 'bg-teal-50 text-teal-700 border-teal-200 dark:bg-teal-950/60 dark:text-teal-300 dark:border-teal-800',
+    berry: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800',
+    avocado: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800',
+    bolt: 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800',
   };
 
   return (
     <div
-      className={`${dims} ${bgMap[avatarId]} flex items-center justify-center rounded-[14px_8px_14px_10px] border-[2.5px] border-[#141414] shadow-[3px_3px_0px_#141414] shrink-0`}
+      className={`${dims} ${styleMap[avatarId]} flex items-center justify-center rounded-xl border shrink-0`}
       aria-hidden="true"
     >
-      {avatarId === 'zap' && (
-        <svg viewBox="0 0 32 32" className="h-3/5 w-3/5">
-          <path
-            d="M18 3L7 18h8l-1 11 11-15h-8l1-11z"
-            fill="#141414"
-            stroke="#FAF7F0"
-            strokeWidth="1.5"
-            strokeLinejoin="round"
-          />
-        </svg>
-      )}
-      {avatarId === 'berry' && (
-        <svg viewBox="0 0 32 32" className="h-3/5 w-3/5">
-          <circle cx="16" cy="18" r="9" fill="#FAF7F0" stroke="#141414" strokeWidth="2.5" />
-          <path d="M12 9 L16 5 L20 9" stroke="#141414" strokeWidth="2.5" fill="none" strokeLinecap="round" />
-          <circle cx="13" cy="17" r="1.5" fill="#141414" />
-          <circle cx="19" cy="17" r="1.5" fill="#141414" />
-          <path d="M13 21 Q16 23.5 19 21" stroke="#141414" strokeWidth="2" fill="none" strokeLinecap="round" />
-        </svg>
-      )}
-      {avatarId === 'avocado' && (
-        <svg viewBox="0 0 32 32" className="h-3/5 w-3/5">
-          <path
-            d="M16 4 C10 4 7 12 7 19 C7 25 11 28 16 28 C21 28 25 25 25 19 C25 12 22 4 16 4 Z"
-            fill="#FFE600"
-            stroke="#141414"
-            strokeWidth="2.5"
-          />
-          <circle cx="16" cy="20" r="5" fill="#141414" />
-        </svg>
-      )}
-      {avatarId === 'bolt' && (
-        <svg viewBox="0 0 32 32" className="h-3/5 w-3/5">
-          <path
-            d="M16 4 L19.5 12.5 L28 16 L19.5 19.5 L16 28 L12.5 19.5 L4 16 L12.5 12.5 Z"
-            fill="#FFE600"
-            stroke="#141414"
-            strokeWidth="2.5"
-            strokeLinejoin="round"
-          />
-        </svg>
-      )}
+      {avatarId === 'zap' && <ShieldCheck className={iconDims} />}
+      {avatarId === 'berry' && <Apple className={iconDims} />}
+      {avatarId === 'avocado' && <Leaf className={iconDims} />}
+      {avatarId === 'bolt' && <Sparkles className={iconDims} />}
     </div>
   );
 };

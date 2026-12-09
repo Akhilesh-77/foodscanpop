@@ -1,5 +1,6 @@
 import React, {useEffect, useState} from 'react';
 import {Package} from 'lucide-react';
+import {useApp} from '../context/AppContext';
 import {CatalogProductRecord, ProductCategory} from '../types';
 
 interface ProductVisualProps {
@@ -8,14 +9,15 @@ interface ProductVisualProps {
 }
 
 const CATEGORY_BG: Record<ProductCategory, string> = {
-  Cereals: 'bg-[#FFF59D] dark:bg-[#3A3418]',
-  Beverages: 'bg-[#C7F9E2] dark:bg-[#19382B]',
-  Snacks: 'bg-[#FFD0E3] dark:bg-[#3A1E2D]',
-  'Dairy & Yogurt': 'bg-[#E5DBFF] dark:bg-[#2B2142]',
-  'Instant Meals': 'bg-[#FFE600]/45 dark:bg-[#352E18]',
+  Cereals: 'bg-amber-50/70 dark:bg-amber-950/30',
+  Beverages: 'bg-sky-50/70 dark:bg-sky-950/30',
+  Snacks: 'bg-teal-50/70 dark:bg-teal-950/30',
+  'Dairy & Yogurt': 'bg-indigo-50/70 dark:bg-indigo-950/30',
+  'Instant Meals': 'bg-slate-100 dark:bg-slate-800/70',
 };
 
 export const ProductVisual: React.FC<ProductVisualProps> = ({product, className = ''}) => {
+  const {t} = useApp();
   const [imgFailed, setImgFailed] = useState(false);
 
   useEffect(() => {
@@ -26,29 +28,29 @@ export const ProductVisual: React.FC<ProductVisualProps> = ({product, className 
 
   return (
     <div
-      className={`relative flex items-center justify-center overflow-hidden border-2 border-[#141414] dark:border-[#3E3A4D] ${
-        showRealPhoto ? 'bg-white dark:bg-[#FAF7F0]' : CATEGORY_BG[product.category]
+      className={`relative flex items-center justify-center overflow-hidden border border-slate-200 dark:border-slate-800 ${
+        showRealPhoto ? 'bg-white dark:bg-slate-950' : CATEGORY_BG[product.category]
       } ${className}`}
     >
       {showRealPhoto ? (
         <img
           src={product.imageUrl!}
-          alt={`${product.name} by ${product.brand} product photograph`}
+          alt={`${product.name} — ${product.brand}`}
           referrerPolicy="no-referrer"
           loading="lazy"
           onError={() => setImgFailed(true)}
           className="h-full w-full object-contain p-2"
         />
       ) : (
-        <div className="flex h-full w-full flex-col items-center justify-center p-3 text-center text-[#141414] dark:text-[#FAF7F0]">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl border-2 border-[#141414] bg-[#FFE600] text-[#141414] shadow-[2px_2px_0px_#141414]">
-            <Package className="h-5 w-5" />
+        <div className="flex h-full w-full flex-col items-center justify-center p-2.5 text-center text-slate-700 dark:text-slate-300">
+          <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-teal-700 dark:border-slate-700 dark:bg-slate-900 dark:text-teal-400">
+            <Package className="h-4 w-4" />
           </div>
-          <p className="mt-2 line-clamp-2 font-display text-xs font-extrabold leading-tight">
+          <p className="mt-1.5 line-clamp-2 text-[11px] font-semibold leading-tight">
             {product.name}
           </p>
-          <p className="mt-0.5 font-mono-num text-[10px] opacity-70">
-            No photo listed
+          <p className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+            {t.noPhotoListed}
           </p>
         </div>
       )}

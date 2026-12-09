@@ -450,6 +450,222 @@ export interface TranslationBundle {
   ingredientExplanations: Record<IngredientRuleId, string>;
 }
 
+export interface HowPipelineStep {
+  title: string;
+  desc: string;
+}
+
+export interface HowFeatureRow {
+  feature: string;
+  role: string;
+  rule: string;
+}
+
+export interface HowRoadmapStep {
+  phase: string;
+  title: string;
+  desc: string;
+}
+
+export interface ExtendedTranslationPart {
+  // New Navigation & Core Labels
+  navHowItWorks: string;
+  noPhotoListed: string;
+  brandNotListed: string;
+  versusLabel: string;
+  sodium: string;
+  saltAndSodium: string;
+  totalFat: string;
+  energyCalories: string;
+  allergensShort: string;
+  noAllergensListed: string;
+  refreshLiveData: string;
+  refreshingLiveData: string;
+  liveApiSourceBadge: string;
+  localCatalogBadge: string;
+  userEntryBadge: string;
+  cachedFromApi: string;
+  nutriScoreLabel: string;
+  novaGroupLabel: string;
+  fieldSaturatedFat: string;
+  fieldFiber: string;
+  fieldAllergens: string;
+  manualLabelTip: string;
+
+  // Health Score & Eat / Limit / Avoid Recommendation
+  healthScoreTitle: string;
+  healthScoreRangeLabel: string;
+  verdictRecommended: string;
+  verdictRecommendedShort: string;
+  verdictRecommendedMsg: string;
+  verdictLimit: string;
+  verdictLimitShort: string;
+  verdictLimitMsg: string;
+  verdictAvoid: string;
+  verdictAvoidShort: string;
+  verdictAvoidMsg: string;
+  verdictInsufficient: string;
+  verdictInsufficientMsg: string;
+  scoreBasedOnCount: string; // "Based on {count} of {total} nutrients per 100{unit}"
+  scoreFactorsTitle: string;
+  scoreDisclaimer: string;
+  scaleAvoidLabel: string;
+  scaleLimitLabel: string;
+  scaleRecommendedLabel: string;
+  scoreFactorLabels: Record<
+    | 'sugar_low'
+    | 'sugar_moderate'
+    | 'sugar_high'
+    | 'sugar_very_high'
+    | 'sat_fat_low'
+    | 'sat_fat_moderate'
+    | 'sat_fat_high'
+    | 'total_fat_high'
+    | 'salt_low'
+    | 'salt_moderate'
+    | 'salt_high'
+    | 'salt_very_high'
+    | 'calories_high'
+    | 'calories_moderate'
+    | 'fiber_good'
+    | 'fiber_high'
+    | 'protein_good'
+    | 'protein_high'
+    | 'ingredients_whole_grain'
+    | 'ingredients_refined_sweetener'
+    | 'ingredients_additives',
+    string
+  >;
+
+  // Enhanced Comparison
+  compareSearchPlaceholder: string;
+  compareSearchApiBtn: string;
+  compareSearchingApi: string;
+  compareNoApiHits: string;
+  compareAddThird: string;
+  compareRemoveThird: string;
+  compareProductC: string;
+  compareTableMetric: string;
+  compareBetterHighlight: string;
+  compareHealthScoreRow: string;
+  compareVerdictRow: string;
+  compareAllergensRow: string;
+  compareSourceRow: string;
+  compareVisualBarsTitle: string;
+  compareTableTitle: string;
+  compareApiBadge: string;
+  compareLocalBadge: string;
+
+  // How FoodScan Works Page
+  howSubtitle: string;
+  howTitle: string;
+  howIntro: string;
+  howHonestBannerTitle: string;
+  howHonestBannerBody: string;
+  howPipelineTitle: string;
+  howPipelineSteps: HowPipelineStep[];
+  howModelWhatTitle: string;
+  howModelWhatBody: string;
+  howDataTitle: string;
+  howDataBody: string;
+  howDataPoints: string[];
+  howFeaturesTitle: string;
+  howFeaturesColFeature: string;
+  howFeaturesColRole: string;
+  howFeaturesColRule: string;
+  howFeaturesRows: HowFeatureRow[];
+  howFormulaTitle: string;
+  howFormulaBody: string;
+  howFormulaBaseline: string;
+  howFormulaClamp: string;
+  howFormulaSafeguard: string;
+  howInteractiveTitle: string;
+  howInteractiveDesc: string;
+  howInteractiveBaseLabel: string;
+  howInteractiveFinalLabel: string;
+  howTrainingTitle: string;
+  howTrainingStatusLabel: string;
+  howTrainingStatusValue: string;
+  howTrainingBody: string;
+  howRoadmapSteps: HowRoadmapStep[];
+  howMedicalNotice: string;
+}
+
+export interface WorkflowStageItem {
+  shortTitle: string;
+  title: string;
+  desc: string;
+  techDetail: string;
+}
+
+export interface WorkflowAndAiTranslationPart {
+  // 3-Tier Lookup & AI-Assisted Online Retrieval
+  lookupStepLocal: string;
+  lookupStepApi: string;
+  lookupStepAi: string;
+  lookupStepEnrich: string;
+  aiSourceBadge: string;
+  aiEnrichedBadge: string;
+  aiVerificationTitle: string;
+  aiVerificationSubtitle: string;
+  aiStatusVerified: string;
+  aiStatusUncertain: string;
+  aiStatusMissing: string;
+  aiConfidenceLabel: string;
+  aiConfidenceHigh: string;
+  aiConfidenceMedium: string;
+  aiConfidenceLow: string;
+  aiSourcesTitle: string;
+  aiEnrichBtn: string;
+  aiEnrichingBtn: string;
+  aiSearchFallbackBtn: string;
+  aiSearchFallbackDesc: string;
+  aiNotFoundNote: string;
+  aiUnavailableNote: string;
+  aiFieldLabels: Record<
+    | 'name'
+    | 'brand'
+    | 'calories'
+    | 'sugar'
+    | 'salt'
+    | 'fat'
+    | 'saturatedFat'
+    | 'protein'
+    | 'fiber'
+    | 'ingredients'
+    | 'allergens'
+    | 'image',
+    string
+  >;
+
+  // Complete 11-Stage Animated Workflow ("How FoodScan Works")
+  wfSectionBadge: string;
+  wfSectionTitle: string;
+  wfSectionDesc: string;
+  wfPlay: string;
+  wfPause: string;
+  wfPrev: string;
+  wfNext: string;
+  wfRestart: string;
+  wfScenarioLabel: string;
+  wfScenarioLocal: string;
+  wfScenarioApi: string;
+  wfScenarioAi: string;
+  wfStatusActive: string;
+  wfStatusCompleted: string;
+  wfStatusSkipped: string;
+  wfStatusPending: string;
+  wfStageOf: string; // "Stage {current} of {total}"
+  wfStageNoteLabel: string;
+  wfStages: WorkflowStageItem[];
+  wfHonestAiDisclosureTitle: string;
+  wfHonestAiDisclosureBody: string;
+}
+
+export type FullTranslationBundle = TranslationBundle &
+  ExtendedTranslationPart &
+  WorkflowAndAiTranslationPart;
+
 export function formatMsg(template: string, vars: Record<string, string | number>): string {
   return template.replace(/\{(\w+)\}/g, (_, key: string) =>
     vars[key] !== undefined ? String(vars[key]) : `{${key}}`,

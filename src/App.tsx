@@ -13,6 +13,7 @@ import {ReceiptScannerPage} from './pages/ReceiptScannerPage';
 import {HistoryPage} from './pages/HistoryPage';
 import {ProfilePage} from './pages/ProfilePage';
 import {DataExplorerPage} from './pages/DataExplorerPage';
+import {HowItWorksPage} from './pages/HowItWorksPage';
 
 const ScrollToTop: React.FC = () => {
   const {pathname} = useLocation();
@@ -84,6 +85,14 @@ const AppRoutes: React.FC = () => {
           element={
             <Layout>
               <AlternativesPage />
+            </Layout>
+          }
+        />
+        <Route
+          path="/how-it-works"
+          element={
+            <Layout>
+              <HowItWorksPage />
             </Layout>
           }
         />

@@ -15,12 +15,18 @@ import {
   QrCode,
   ScanBarcode,
   Search,
+  Sparkles,
   WifiOff,
 } from 'lucide-react';
 import {useApp} from '../context/AppContext';
 import {formatMsg} from '../i18n/translations';
 import {VERIFIED_UPC_CATALOG} from '../data/upcCatalog';
-import {lookupProductByBarcode, searchOpenFoodFactsLive} from '../services/foodApi';
+import {
+  LookupProgressStep,
+  lookupProductByBarcode,
+  searchOpenFoodFactsLive,
+  searchProductViaAiOnline,
+} from '../services/foodApi';
 import {
   extractBarcodeFromScan,
   normalizeBarcode,
@@ -29,6 +35,7 @@ import {
 import {buildProductQrUrl} from '../utils/productQr';
 import {CatalogProductRecord, ScanRecord} from '../types';
 import {ProductVisual} from '../components/ProductVisual';
+import {HealthScoreInline} from '../components/HealthScoreCard';
 import {ManualProductModal} from '../components/ManualProductModal';
 
 type ScanTab = 'camera' | 'manual' | 'search';
@@ -83,9 +90,12 @@ export const ScannerPage: React.FC = () => {
   const [upcInput, setUpcInput] = useState(incomingUpc || '');
 
   const [lookupBusy, setLookupBusy] = useState<string | null>(null);
+  const [lookupStep, setLookupStep] = useState<LookupProgressStep>('local');
   const [notFoundState, setNotFoundState] = useState<{
     barcode: string;
     reason: 'not_found' | 'offline_miss' | 'network_error' | 'unsupported_qr';
+    aiAttempted?: boolean;
+    aiUnavailable?: boolean;
   } | null>(null);
   const [showManualAdd, setShowManualAdd] = useState(false);
 
@@ -93,6 +103,8 @@ export const ScannerPage: React.FC = () => {
   const [liveResults, setLiveResults] = useState<CatalogProductRecord[]>([]);
   const [searchingLive, setSearchingLive] = useState(false);
   const [liveSearchedOnce, setLiveSearchedOnce] = useState(false);
+  const [aiSearchBusy, setAiSearchBusy] = useState(false);
+  const [aiSearchFeedback, setAiSearchFeedback] = useState<string | null>(null);
 
   useEffect(() => {
     if (incomingQuery) {
@@ -136,9 +148,12 @@ export const ScannerPage: React.FC = () => {
 
       await stopCamera();
       setNotFoundState(null);
+      setLookupStep('local');
       setLookupBusy(extracted.barcode);
 
-      const result = await lookupProductByBarcode(extracted.barcode, cachedProducts);
+      const result = await lookupProductByBarcode(extracted.barcode, cachedProducts, {
+        onStep: (step) => setLookupStep(step),
+      });
       setLookupBusy(null);
       scanLockRef.current = false;
 
@@ -156,7 +171,12 @@ export const ScannerPage: React.FC = () => {
       } else if (result.status === 'network_error') {
         setNotFoundState({barcode: result.barcode, reason: 'network_error'});
       } else {
-        setNotFoundState({barcode: result.barcode, reason: 'not_found'});
+        setNotFoundState({
+          barcode: result.barcode,
+          reason: 'not_found',
+          aiAttempted: result.aiAttempted,
+          aiUnavailable: result.aiUnavailable,
+        });
       }
     },
     [addScanRecord, cacheProduct, cachedProducts, navigate, stopCamera],
@@ -315,9 +335,28 @@ export const ScannerPage: React.FC = () => {
 
     setSearchingLive(true);
     setLiveSearchedOnce(true);
+    setAiSearchFeedback(null);
     const results = await searchOpenFoodFactsLive(q);
     setLiveResults(results);
     setSearchingLive(false);
+  };
+
+  const handleAiSearchFallback = async () => {
+    const q = searchQuery.trim();
+    if (q.length < 2 || aiSearchBusy) return;
+    setAiSearchBusy(true);
+    setAiSearchFeedback(null);
+    const res = await searchProductViaAiOnline(q);
+    setAiSearchBusy(false);
+    if (res.status === 'found' && res.product) {
+      cacheProduct(res.product);
+      addScanRecord(res.product, 'search');
+      navigate(`/product/${encodeURIComponent(res.product.barcode)}`);
+      return;
+    }
+    setAiSearchFeedback(
+      res.status === 'unavailable' ? t.aiUnavailableNote : t.aiNotFoundNote,
+    );
   };
 
   const openSearchResult = (product: CatalogProductRecord) => {
@@ -334,6 +373,15 @@ export const ScannerPage: React.FC = () => {
     [],
   );
 
+  const lookupStepMessage =
+    lookupStep === 'ai'
+      ? t.lookupStepAi
+      : lookupStep === 'enrich'
+        ? t.lookupStepEnrich
+        : lookupStep === 'api'
+          ? t.lookupStepApi
+          : t.lookupStepLocal;
+
   const notFoundDesc = notFoundState
     ? notFoundState.reason === 'unsupported_qr'
       ? t.unsupportedQrDesc
@@ -341,26 +389,30 @@ export const ScannerPage: React.FC = () => {
         ? t.offlineMissDesc
         : notFoundState.reason === 'network_error'
           ? t.networkErrorDesc
-          : t.notFoundDesc
+          : notFoundState.aiUnavailable
+            ? t.aiUnavailableNote
+            : notFoundState.aiAttempted
+              ? t.aiNotFoundNote
+              : t.notFoundDesc
     : '';
 
   return (
     <div className="space-y-6">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-xs font-bold text-[#8B5CF6] dark:text-[#C4B5FD]">
+          <p className="text-xs font-semibold text-teal-700 dark:text-teal-400">
             {t.scannerSubtitle}
           </p>
-          <h1 className="font-display text-3xl font-extrabold tracking-tight sm:text-4xl">
+          <h1 className="mt-0.5 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl">
             {t.scannerTitle}
           </h1>
         </div>
 
-        {/* Mode Segmented Tabs */}
+        {/* Mode Segmented Control */}
         <div
           role="tablist"
           aria-label={t.scannerTitle}
-          className="inline-flex rounded-xl border-[2.5px] border-[#141414] dark:border-[#4A455C] bg-white dark:bg-[#1D1B24] p-1 shadow-[3px_3px_0px_#141414]"
+          className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-800 dark:bg-slate-900"
         >
           {(
             [
@@ -378,10 +430,10 @@ export const ScannerPage: React.FC = () => {
                 role="tab"
                 aria-selected={active}
                 onClick={() => switchTab(item.id)}
-                className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
                   active
-                    ? 'border-2 border-[#141414] bg-[#FFE600] text-[#141414]'
-                    : 'text-[#141414]/75 dark:text-[#FAF7F0]/75 hover:text-[#141414] dark:hover:text-white'
+                    ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
                 }`}
               >
                 <Icon className="h-4 w-4 shrink-0" />
@@ -392,20 +444,45 @@ export const ScannerPage: React.FC = () => {
         </div>
       </header>
 
-      {/* Active Lookup Loading Overlay */}
+      {/* Active Lookup Loading Modal */}
       {lookupBusy && (
         <div
           role="status"
           aria-live="polite"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
         >
-          <div className="pop-card w-full max-w-sm bg-[#FFE600] p-6 text-center text-[#141414]">
-            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl border-[2.5px] border-[#141414] bg-white shadow-[4px_4px_0px_#141414]">
-              <Loader2 className="h-8 w-8 animate-spin" />
+          <div className="fs-card w-full max-w-sm p-6 text-center">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-teal-50 text-teal-700 dark:bg-teal-950/60 dark:text-teal-300">
+              <Loader2 className="h-7 w-7 animate-spin" />
             </div>
-            <p className="mt-4 font-mono-num text-xs font-extrabold">{lookupBusy}</p>
-            <h2 className="mt-1 font-display text-2xl font-extrabold">{t.lookingUpTitle}</h2>
-            <p className="mt-1 text-xs font-semibold">{t.lookingUpDesc}</p>
+            <p className="mt-4 font-mono-num text-xs font-semibold text-slate-500 dark:text-slate-400">
+              {lookupBusy}
+            </p>
+            <h2 className="mt-1 font-display text-xl font-bold">{t.lookingUpTitle}</h2>
+            <p className="mt-1.5 text-xs font-medium text-teal-700 dark:text-teal-300">
+              {lookupStepMessage}
+            </p>
+            <div className="mt-4 flex items-center justify-center gap-2">
+              {(['local', 'api', 'ai'] as const).map((tier) => {
+                const active =
+                  lookupStep === tier || (tier === 'ai' && lookupStep === 'enrich');
+                const passed =
+                  (tier === 'local' && lookupStep !== 'local') ||
+                  (tier === 'api' && (lookupStep === 'ai' || lookupStep === 'enrich'));
+                return (
+                  <span
+                    key={tier}
+                    className={`h-2 rounded-full transition-all ${
+                      active
+                        ? 'w-8 bg-teal-600 dark:bg-teal-400'
+                        : passed
+                          ? 'w-4 bg-emerald-500'
+                          : 'w-4 bg-slate-200 dark:bg-slate-700'
+                    }`}
+                  />
+                );
+              })}
+            </div>
           </div>
         </div>
       )}
@@ -414,39 +491,37 @@ export const ScannerPage: React.FC = () => {
       {notFoundState && (
         <section
           role="alert"
-          className="pop-card bg-[#FFD0E3] dark:bg-[#3A1E2D] p-6 text-[#141414] dark:text-[#FAF7F0]"
+          className="rounded-2xl border border-rose-200 bg-rose-50/90 p-5 text-rose-950 dark:border-rose-800/70 dark:bg-rose-950/35 dark:text-rose-100"
         >
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="flex items-start gap-3">
-              {notFoundState.reason === 'offline_miss' ? (
-                <WifiOff className="mt-0.5 h-6 w-6 shrink-0" />
-              ) : (
-                <AlertCircle className="mt-0.5 h-6 w-6 shrink-0" />
-              )}
-              <div>
-                <h2 className="font-display text-xl font-extrabold">
-                  {notFoundState.reason === 'unsupported_qr'
-                    ? t.unsupportedQrTitle
-                    : notFoundState.reason === 'offline_miss'
-                      ? t.offlineMissTitle
-                      : t.notFoundTitle}
-                </h2>
-                <p className="mt-1 font-mono-num text-xs font-bold">
-                  {formatMsg(t.scannedValueLabel, {value: notFoundState.barcode})}
-                </p>
-                <p className="mt-1.5 max-w-2xl text-xs font-semibold leading-relaxed opacity-90">
-                  {notFoundDesc}
-                </p>
-              </div>
+          <div className="flex items-start gap-3">
+            {notFoundState.reason === 'offline_miss' ? (
+              <WifiOff className="mt-0.5 h-5 w-5 shrink-0 text-rose-700 dark:text-rose-300" />
+            ) : (
+              <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-700 dark:text-rose-300" />
+            )}
+            <div>
+              <h2 className="font-display text-lg font-bold">
+                {notFoundState.reason === 'unsupported_qr'
+                  ? t.unsupportedQrTitle
+                  : notFoundState.reason === 'offline_miss'
+                    ? t.offlineMissTitle
+                    : t.notFoundTitle}
+              </h2>
+              <p className="mt-1 font-mono-num text-xs font-semibold">
+                {formatMsg(t.scannedValueLabel, {value: notFoundState.barcode})}
+              </p>
+              <p className="mt-1.5 max-w-2xl text-xs leading-relaxed opacity-90">
+                {notFoundDesc}
+              </p>
             </div>
           </div>
 
-          <div className="mt-4 flex flex-wrap items-center gap-3">
+          <div className="mt-4 flex flex-wrap items-center gap-2.5">
             {notFoundState.reason !== 'unsupported_qr' && (
               <button
                 type="button"
                 onClick={() => setShowManualAdd(true)}
-                className="pop-btn inline-flex min-h-[44px] items-center gap-2 bg-[#38E59D] px-4 py-2 text-xs font-extrabold text-[#141414] cursor-pointer"
+                className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-teal-700 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-teal-800 dark:bg-teal-600 cursor-pointer"
               >
                 <PlusCircle className="h-4 w-4" />
                 <span>{t.addMissingProductBtn}</span>
@@ -458,7 +533,7 @@ export const ScannerPage: React.FC = () => {
                 setNotFoundState(null);
                 if (tab === 'camera') void startCamera();
               }}
-              className="pop-btn min-h-[44px] bg-white px-4 py-2 text-xs font-bold text-[#141414] cursor-pointer"
+              className="min-h-[40px] rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 cursor-pointer"
             >
               {t.tryAnotherCode}
             </button>
@@ -469,11 +544,11 @@ export const ScannerPage: React.FC = () => {
       {/* TAB 1: CAMERA BARCODE & QR SCANNER */}
       {tab === 'camera' && (
         <div className="grid gap-6 lg:grid-cols-12">
-          <div className="pop-card bg-white dark:bg-[#1D1B24] p-5 lg:col-span-7">
+          <div className="fs-card p-5 lg:col-span-7">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="font-display text-lg font-extrabold">{t.liveCameraTitle}</h2>
-                <p className="text-xs text-[#141414]/65 dark:text-[#FAF7F0]/65">
+                <h2 className="font-display text-base font-bold">{t.liveCameraTitle}</h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
                   {t.liveCameraDesc}
                 </p>
               </div>
@@ -483,15 +558,19 @@ export const ScannerPage: React.FC = () => {
                   type="button"
                   onClick={toggleTorch}
                   disabled={!torchSupported}
-                  className={`pop-btn inline-flex min-h-[42px] items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold whitespace-nowrap ${
+                  className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors ${
                     torchSupported
                       ? torchOn
-                        ? 'bg-[#FFE600] text-[#141414] cursor-pointer'
-                        : 'bg-[#FAF7F0] dark:bg-[#272433] cursor-pointer'
-                      : 'opacity-50 cursor-not-allowed bg-[#FAF7F0] dark:bg-[#272433]'
+                        ? 'border-amber-400 bg-amber-50 text-amber-900 cursor-pointer'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 cursor-pointer'
+                      : 'border-slate-200 bg-slate-50 text-slate-400 opacity-60 cursor-not-allowed dark:border-slate-800 dark:bg-slate-900'
                   }`}
                 >
-                  {torchOn ? <Flashlight className="h-4 w-4" /> : <FlashlightOff className="h-4 w-4" />}
+                  {torchOn ? (
+                    <Flashlight className="h-4 w-4" />
+                  ) : (
+                    <FlashlightOff className="h-4 w-4" />
+                  )}
                   <span>
                     {torchSupported
                       ? torchOn
@@ -503,7 +582,7 @@ export const ScannerPage: React.FC = () => {
               )}
             </div>
 
-            <div className="relative mt-4 flex min-h-[290px] items-center justify-center overflow-hidden rounded-[16px] border-[2.5px] border-[#141414] bg-[#141414]">
+            <div className="relative mt-4 flex min-h-[290px] items-center justify-center overflow-hidden rounded-2xl border border-slate-800 bg-slate-950">
               <div id="foodscan-camera-reader" className="w-full" />
               <div id="foodscan-file-qr-reader" className="hidden" />
               <input
@@ -516,17 +595,17 @@ export const ScannerPage: React.FC = () => {
               />
 
               {!cameraActive && !cameraStarting && !decodingImage && (
-                <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#181620] p-6 text-center text-[#FAF7F0]">
-                  <div className="flex h-16 w-16 items-center justify-center rounded-2xl border-2 border-[#FFE600] bg-[#FFE600]/15 text-[#FFE600]">
-                    <QrCode className="h-8 w-8" />
+                <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-900 p-6 text-center text-white">
+                  <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-teal-400/40 bg-teal-500/15 text-teal-300">
+                    <QrCode className="h-7 w-7" />
                   </div>
-                  <p className="mt-4 font-display text-lg font-bold">{t.cameraPromptTitle}</p>
-                  <p className="mt-1 max-w-xs text-xs text-[#FAF7F0]/75">{t.cameraPromptDesc}</p>
-                  <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+                  <p className="mt-4 font-display text-base font-bold">{t.cameraPromptTitle}</p>
+                  <p className="mt-1 max-w-xs text-xs text-slate-300">{t.cameraPromptDesc}</p>
+                  <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
                     <button
                       type="button"
                       onClick={startCamera}
-                      className="pop-btn inline-flex min-h-[48px] items-center gap-2 bg-[#FFE600] px-6 py-2.5 text-sm font-extrabold text-[#141414] cursor-pointer"
+                      className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-teal-600 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-teal-500 cursor-pointer"
                     >
                       <Camera className="h-4 w-4" />
                       <span>{t.startCamera}</span>
@@ -534,7 +613,7 @@ export const ScannerPage: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => fileInputRef.current?.click()}
-                      className="pop-btn inline-flex min-h-[48px] items-center gap-2 bg-[#38E59D] px-4 py-2.5 text-xs font-extrabold text-[#141414] cursor-pointer"
+                      className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-600 bg-slate-800 px-4 py-2.5 text-xs font-semibold text-slate-100 transition-colors hover:bg-slate-700 cursor-pointer"
                     >
                       <ImageUp className="h-4 w-4" />
                       <span>{t.scanQrImage}</span>
@@ -544,28 +623,26 @@ export const ScannerPage: React.FC = () => {
               )}
 
               {(cameraStarting || decodingImage) && (
-                <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#181620] p-6 text-center text-[#FAF7F0]">
-                  <Loader2 className="h-8 w-8 animate-spin text-[#FFE600]" />
-                  <p className="mt-3 font-display text-base font-bold">
+                <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-900 p-6 text-center text-white">
+                  <Loader2 className="h-8 w-8 animate-spin text-teal-400" />
+                  <p className="mt-3 text-sm font-semibold">
                     {decodingImage ? t.readingQrImage : t.cameraRequesting}
                   </p>
                 </div>
               )}
 
               {cameraActive && (
-                <div className="pointer-events-none absolute inset-x-8 top-8 h-1 rounded-full bg-[#FF4D94] shadow-[0_0_12px_#FF4D94] animate-scan-beam" />
+                <div className="pointer-events-none absolute inset-x-8 top-8 h-0.5 rounded-full bg-teal-400 shadow-[0_0_12px_#2DD4BF] animate-scan-beam" />
               )}
             </div>
 
             {cameraActive && (
               <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-                <p className="text-xs font-semibold text-[#141414]/70 dark:text-[#FAF7F0]/70">
-                  {t.cameraTip}
-                </p>
+                <p className="text-xs text-slate-600 dark:text-slate-400">{t.cameraTip}</p>
                 <button
                   type="button"
                   onClick={() => void stopCamera()}
-                  className="pop-btn inline-flex min-h-[44px] items-center gap-2 bg-[#FF4D94] px-4 py-2 text-xs font-bold text-[#141414] cursor-pointer"
+                  className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-800 transition-colors hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300 cursor-pointer"
                 >
                   <CameraOff className="h-4 w-4" />
                   <span>{t.stopCamera}</span>
@@ -576,22 +653,22 @@ export const ScannerPage: React.FC = () => {
             {cameraError && (
               <div
                 role="alert"
-                className="mt-4 flex items-start gap-3 rounded-xl border-2 border-[#141414] bg-[#FFF59D] p-4 text-xs font-semibold text-[#141414]"
+                className="mt-4 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/35 dark:text-amber-200"
               >
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
                 <div>
-                  <p className="font-bold">{t.cameraUnavailableTitle}</p>
+                  <p className="font-semibold">{t.cameraUnavailableTitle}</p>
                   <p className="mt-0.5 leading-relaxed">{cameraError}</p>
                 </div>
               </div>
             )}
           </div>
 
-          {/* Right Panel: Quick Manual Barcode Entry & Popular Foods */}
-          <div className="pop-card-alt flex flex-col justify-between bg-white dark:bg-[#1D1B24] p-5 lg:col-span-5 space-y-5">
+          {/* Right Panel: Quick Manual Barcode & Popular Foods */}
+          <div className="fs-card flex flex-col justify-between space-y-5 p-5 lg:col-span-5">
             <div>
-              <h2 className="font-display text-lg font-extrabold">{t.quickBarcodeTitle}</h2>
-              <p className="mt-1 text-xs text-[#141414]/65 dark:text-[#FAF7F0]/65">
+              <h2 className="font-display text-base font-bold">{t.quickBarcodeTitle}</h2>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                 {t.quickBarcodeDesc}
               </p>
 
@@ -603,18 +680,18 @@ export const ScannerPage: React.FC = () => {
                   onChange={(e) => setUpcInput(e.target.value)}
                   placeholder={t.barcodePlaceholder}
                   aria-label={t.quickBarcodeTitle}
-                  className="pop-input min-h-[44px] flex-1 bg-[#FAF7F0] dark:bg-[#272433] px-3 font-mono-num text-sm font-bold text-[#141414] dark:text-[#FAF7F0]"
+                  className="fs-input min-h-[42px] flex-1 px-3 font-mono-num text-sm font-semibold"
                 />
                 <button
                   type="submit"
-                  className="pop-btn min-h-[44px] bg-[#FFE600] px-4 text-xs font-extrabold text-[#141414] whitespace-nowrap cursor-pointer"
+                  className="min-h-[42px] rounded-xl bg-teal-700 px-4 text-xs font-semibold text-white transition-colors hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 whitespace-nowrap cursor-pointer"
                 >
                   {t.lookUp}
                 </button>
               </form>
 
               <div className="mt-5">
-                <p className="text-xs font-extrabold text-[#141414]/70 dark:text-[#FAF7F0]/70">
+                <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
                   {t.quickTryTitle}
                 </p>
                 <div className="mt-2.5 space-y-2">
@@ -623,16 +700,20 @@ export const ScannerPage: React.FC = () => {
                       key={prod.barcode}
                       type="button"
                       onClick={() => void performRealLookup(prod.barcode, 'manual-upc')}
-                      className="flex min-h-[54px] w-full items-center justify-between gap-3 rounded-xl border-2 border-[#141414] dark:border-[#4A455C] bg-[#FAF7F0] dark:bg-[#272433] p-2 text-left transition-transform hover:-translate-y-0.5 hover:bg-[#FFE600]/30 cursor-pointer"
+                      className="flex min-h-[54px] w-full items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-2 text-left transition-colors hover:border-teal-500/60 hover:bg-teal-50/40 dark:border-slate-800 dark:bg-slate-900/70 dark:hover:bg-slate-800 cursor-pointer"
                     >
                       <div className="flex min-w-0 items-center gap-2.5">
                         <ProductVisual product={prod} className="h-10 w-12 shrink-0 rounded-lg" />
                         <div className="min-w-0">
-                          <p className="truncate text-xs font-extrabold">{prod.name}</p>
-                          <p className="font-mono-num text-[11px] opacity-70">{prod.barcode}</p>
+                          <p className="truncate text-xs font-semibold text-slate-900 dark:text-white">
+                            {prod.name}
+                          </p>
+                          <p className="font-mono-num text-[11px] text-slate-500 dark:text-slate-400">
+                            {prod.barcode}
+                          </p>
                         </div>
                       </div>
-                      <span className="shrink-0 text-xs font-extrabold text-[#8B5CF6] dark:text-[#C4B5FD]">
+                      <span className="shrink-0 text-xs font-semibold text-teal-700 dark:text-teal-400">
                         {t.scanAction} →
                       </span>
                     </button>
@@ -647,17 +728,20 @@ export const ScannerPage: React.FC = () => {
       {/* TAB 2: DEDICATED MANUAL BARCODE & QR ENTRY */}
       {tab === 'manual' && (
         <div className="grid gap-6 lg:grid-cols-12">
-          <section className="pop-card bg-white dark:bg-[#1D1B24] p-6 lg:col-span-7 space-y-4">
+          <section className="fs-card space-y-4 p-6 lg:col-span-7">
             <div>
-              <h2 className="font-display text-xl font-extrabold">{t.manualTitle}</h2>
-              <p className="mt-1 text-xs leading-relaxed text-[#141414]/70 dark:text-[#FAF7F0]/70">
+              <h2 className="font-display text-lg font-bold">{t.manualTitle}</h2>
+              <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
                 {t.manualDesc}
               </p>
             </div>
 
             <form onSubmit={handleManualSubmit} className="space-y-3">
               <div>
-                <label htmlFor="manual-upc-field" className="block text-xs font-extrabold">
+                <label
+                  htmlFor="manual-upc-field"
+                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                >
                   {t.manualFieldLabel}
                 </label>
                 <input
@@ -666,15 +750,15 @@ export const ScannerPage: React.FC = () => {
                   value={upcInput}
                   onChange={(e) => setUpcInput(e.target.value)}
                   placeholder={t.barcodePlaceholder}
-                  className="pop-input mt-1.5 min-h-[50px] w-full bg-[#FAF7F0] dark:bg-[#272433] px-4 font-mono-num text-base font-bold text-[#141414] dark:text-[#FAF7F0]"
+                  className="fs-input mt-1.5 min-h-[48px] w-full px-4 font-mono-num text-base font-semibold"
                 />
               </div>
 
               {upcInput.trim() && (
-                <div className="flex flex-wrap items-center gap-3 text-xs font-bold">
+                <div className="flex flex-wrap items-center gap-3 text-xs font-medium">
                   {extractBarcodeFromScan(upcInput)?.sourceType !== 'barcode' &&
                   extractBarcodeFromScan(upcInput) !== null ? (
-                    <span className="inline-flex items-center gap-1.5 text-[#15803D] dark:text-[#38E59D]">
+                    <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400">
                       <QrCode className="h-4 w-4" />
                       <span>
                         {formatMsg(t.qrDetectedLabel, {
@@ -683,25 +767,23 @@ export const ScannerPage: React.FC = () => {
                       </span>
                     </span>
                   ) : validation.isValidRetail ? (
-                    <span className="inline-flex items-center gap-1.5 text-[#15803D] dark:text-[#38E59D]">
+                    <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400">
                       <CheckCircle2 className="h-4 w-4" />
                       <span>
                         {formatMsg(t.validBarcodeLabel, {format: validation.format})}
                       </span>
                     </span>
                   ) : (
-                    <span className="text-[#141414]/65 dark:text-[#FAF7F0]/65">
-                      {t.barcodeHint}
-                    </span>
+                    <span className="text-slate-500 dark:text-slate-400">{t.barcodeHint}</span>
                   )}
                 </div>
               )}
 
-              <div className="flex flex-wrap items-center gap-3 pt-1">
+              <div className="flex flex-wrap items-center gap-2.5 pt-1">
                 <button
                   type="submit"
                   disabled={!upcInput.trim()}
-                  className="pop-btn inline-flex min-h-[48px] items-center gap-2 bg-[#FFE600] px-6 py-2.5 text-sm font-extrabold text-[#141414] disabled:opacity-50 cursor-pointer"
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-teal-700 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-teal-800 disabled:opacity-50 dark:bg-teal-600 dark:hover:bg-teal-500 cursor-pointer"
                 >
                   <ScanBarcode className="h-4 w-4" />
                   <span>{t.lookUpProduct}</span>
@@ -710,7 +792,7 @@ export const ScannerPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setShowManualAdd(true)}
-                  className="pop-btn inline-flex min-h-[48px] items-center gap-2 bg-[#FAF7F0] dark:bg-[#272433] px-4 py-2.5 text-xs font-bold cursor-pointer"
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 cursor-pointer"
                 >
                   <PlusCircle className="h-4 w-4" />
                   <span>{t.addCustomProduct}</span>
@@ -719,8 +801,8 @@ export const ScannerPage: React.FC = () => {
             </form>
           </section>
 
-          <section className="pop-card-alt bg-white dark:bg-[#1D1B24] p-6 lg:col-span-5 space-y-4">
-            <h2 className="font-display text-lg font-extrabold">{t.testVerifiedTitle}</h2>
+          <section className="fs-card space-y-4 p-6 lg:col-span-5">
+            <h2 className="font-display text-base font-bold">{t.testVerifiedTitle}</h2>
 
             <div className="space-y-2">
               {quickTestProducts.map((prod) => (
@@ -731,10 +813,12 @@ export const ScannerPage: React.FC = () => {
                     setUpcInput(prod.barcode);
                     void performRealLookup(prod.barcode, 'manual-upc');
                   }}
-                  className="flex min-h-[48px] w-full items-center justify-between gap-2 rounded-xl border-2 border-[#141414] dark:border-[#4A455C] bg-[#FAF7F0] dark:bg-[#272433] px-3 py-2 text-left hover:bg-[#FFE600]/35 cursor-pointer"
+                  className="flex min-h-[46px] w-full items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 text-left transition-colors hover:border-teal-500/60 hover:bg-teal-50/40 dark:border-slate-800 dark:bg-slate-900/70 dark:hover:bg-slate-800 cursor-pointer"
                 >
-                  <span className="truncate text-xs font-extrabold">{prod.name}</span>
-                  <span className="font-mono-num text-xs font-bold text-[#8B5CF6] dark:text-[#C4B5FD]">
+                  <span className="truncate text-xs font-semibold text-slate-900 dark:text-white">
+                    {prod.name}
+                  </span>
+                  <span className="font-mono-num text-xs font-medium text-teal-700 dark:text-teal-400">
                     {prod.barcode}
                   </span>
                 </button>
@@ -747,7 +831,7 @@ export const ScannerPage: React.FC = () => {
                   setUpcInput(sampleQr);
                   void performRealLookup(sampleQr, 'qr');
                 }}
-                className="flex min-h-[48px] w-full items-center justify-between gap-2 rounded-xl border-2 border-[#141414] bg-[#C7F9E2] dark:bg-[#19382B] px-3 py-2 text-left text-xs font-extrabold cursor-pointer"
+                className="flex min-h-[46px] w-full items-center justify-between gap-2 rounded-xl border border-teal-200 bg-teal-50 px-3 py-2 text-left text-xs font-semibold text-teal-900 transition-colors hover:bg-teal-100/70 dark:border-teal-800 dark:bg-teal-950/50 dark:text-teal-200 cursor-pointer"
               >
                 <span className="inline-flex items-center gap-1.5">
                   <QrCode className="h-4 w-4 shrink-0" />
@@ -763,29 +847,29 @@ export const ScannerPage: React.FC = () => {
       {/* TAB 3: SEARCH BY PRODUCT NAME OR BARCODE */}
       {tab === 'search' && (
         <div className="space-y-5">
-          <form
-            onSubmit={handleLiveSearch}
-            className="pop-card-alt bg-white dark:bg-[#1D1B24] p-5 space-y-3"
-          >
-            <label htmlFor="scanner-name-search" className="block font-display text-base font-extrabold">
+          <form onSubmit={handleLiveSearch} className="fs-card space-y-3 p-5">
+            <label
+              htmlFor="scanner-name-search"
+              className="block font-display text-sm font-bold text-slate-900 dark:text-white"
+            >
               {t.searchOnlineTitle}
             </label>
             <div className="flex flex-wrap gap-2.5">
-              <div className="relative flex-1 min-w-[220px]">
-                <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#141414]/60 dark:text-[#FAF7F0]/60" />
+              <div className="relative min-w-[220px] flex-1">
+                <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 <input
                   id="scanner-name-search"
                   type="search"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder={t.searchOnlinePlaceholder}
-                  className="pop-input min-h-[48px] w-full bg-[#FAF7F0] dark:bg-[#272433] pl-10 pr-4 text-sm font-semibold text-[#141414] dark:text-[#FAF7F0]"
+                  className="fs-input min-h-[44px] w-full pl-10 pr-4 text-sm"
                 />
               </div>
               <button
                 type="submit"
                 disabled={searchingLive || searchQuery.trim().length < 2}
-                className="pop-btn inline-flex min-h-[48px] items-center gap-2 bg-[#FFE600] px-5 text-xs font-extrabold text-[#141414] disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-teal-700 px-5 text-xs font-semibold text-white transition-colors hover:bg-teal-800 disabled:opacity-50 dark:bg-teal-600 dark:hover:bg-teal-500 whitespace-nowrap cursor-pointer"
               >
                 {searchingLive ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
@@ -799,16 +883,39 @@ export const ScannerPage: React.FC = () => {
 
           {liveSearchedOnce && (
             <section className="space-y-3">
-              <h2 className="font-display text-lg font-extrabold">
+              <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
                 {formatMsg(t.liveResultsTitle, {count: liveResults.length})}
               </h2>
               {searchingLive ? (
-                <div className="pop-card-alt bg-white dark:bg-[#1D1B24] p-6 text-center text-sm font-bold">
+                <div className="fs-card p-6 text-center text-sm text-slate-600 dark:text-slate-400">
                   {t.searchingOnline}
                 </div>
               ) : liveResults.length === 0 ? (
-                <div className="pop-card-alt bg-white dark:bg-[#1D1B24] p-6 text-center text-xs font-semibold text-[#141414]/70 dark:text-[#FAF7F0]/70">
-                  {t.noOnlineResults}
+                <div className="fs-card space-y-3 p-6 text-center">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">{t.noOnlineResults}</p>
+                  <p className="mx-auto max-w-md text-xs text-slate-600 dark:text-slate-300">
+                    {t.aiSearchFallbackDesc}
+                  </p>
+                  <div className="flex flex-wrap justify-center gap-2">
+                    <button
+                      type="button"
+                      disabled={aiSearchBusy}
+                      onClick={() => void handleAiSearchFallback()}
+                      className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-teal-700 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-teal-800 disabled:opacity-60 dark:bg-teal-600 cursor-pointer"
+                    >
+                      {aiSearchBusy ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Sparkles className="h-4 w-4" />
+                      )}
+                      <span>{aiSearchBusy ? t.aiEnrichingBtn : t.aiSearchFallbackBtn}</span>
+                    </button>
+                  </div>
+                  {aiSearchFeedback && (
+                    <p className="mx-auto max-w-lg rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2 text-xs text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/35 dark:text-amber-200">
+                      {aiSearchFeedback}
+                    </p>
+                  )}
                 </div>
               ) : (
                 <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -817,17 +924,22 @@ export const ScannerPage: React.FC = () => {
                       key={prod.barcode}
                       type="button"
                       onClick={() => openSearchResult(prod)}
-                      className="pop-card-alt flex flex-col justify-between bg-white dark:bg-[#1D1B24] p-4 text-left transition-transform hover:-translate-y-0.5 cursor-pointer"
+                      className="fs-card flex flex-col justify-between p-4 text-left transition-colors hover:border-teal-500/60 cursor-pointer"
                     >
                       <div>
-                        <ProductVisual product={prod} className="aspect-[4/3] w-full rounded-[12px]" />
-                        <p className="mt-3 text-xs font-semibold text-[#8B5CF6] dark:text-[#C4B5FD]">
-                          {prod.brand}
+                        <ProductVisual product={prod} className="aspect-[4/3] w-full rounded-xl" />
+                        <p className="mt-3 text-xs font-medium text-teal-700 dark:text-teal-400">
+                          {prod.brand} · {t.compareApiBadge}
                         </p>
-                        <h3 className="mt-0.5 font-display text-base font-extrabold leading-snug">
+                        <h3 className="mt-0.5 line-clamp-2 font-display text-sm font-bold leading-snug text-slate-900 dark:text-white">
                           {prod.name}
                         </h3>
-                        <p className="mt-1 font-mono-num text-xs opacity-70">{prod.barcode}</p>
+                        <p className="mt-1 font-mono-num text-[11px] text-slate-500 dark:text-slate-400">
+                          {prod.barcode}
+                        </p>
+                      </div>
+                      <div className="mt-3 border-t border-slate-100 pt-2.5 dark:border-slate-800">
+                        <HealthScoreInline product={prod} showBar />
                       </div>
                     </button>
                   ))}
@@ -837,14 +949,14 @@ export const ScannerPage: React.FC = () => {
           )}
 
           <section className="space-y-3">
-            <h2 className="font-display text-lg font-extrabold">
+            <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
               {searchQuery.trim()
                 ? formatMsg(t.localMatchesTitle, {count: localSearchMatches.length})
                 : t.featuredFoodsTitle}
             </h2>
 
             {localSearchMatches.length === 0 ? (
-              <div className="pop-card-alt bg-white dark:bg-[#1D1B24] p-6 text-center text-xs font-semibold text-[#141414]/70 dark:text-[#FAF7F0]/70">
+              <div className="fs-card p-6 text-center text-xs text-slate-500 dark:text-slate-400">
                 {t.noLocalMatches}
               </div>
             ) : (
@@ -854,17 +966,22 @@ export const ScannerPage: React.FC = () => {
                     key={prod.barcode}
                     type="button"
                     onClick={() => openSearchResult(prod)}
-                    className="pop-card-alt flex flex-col justify-between bg-white dark:bg-[#1D1B24] p-4 text-left transition-transform hover:-translate-y-0.5 cursor-pointer"
+                    className="fs-card flex flex-col justify-between p-4 text-left transition-colors hover:border-teal-500/60 cursor-pointer"
                   >
                     <div>
-                      <ProductVisual product={prod} className="aspect-[4/3] w-full rounded-[12px]" />
-                      <p className="mt-3 text-xs font-semibold text-[#141414]/60 dark:text-[#FAF7F0]/60">
+                      <ProductVisual product={prod} className="aspect-[4/3] w-full rounded-xl" />
+                      <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">
                         {prod.brand} · {t.categories[prod.category]}
                       </p>
-                      <h3 className="mt-0.5 font-display text-base font-extrabold leading-snug">
+                      <h3 className="mt-0.5 line-clamp-2 font-display text-sm font-bold leading-snug text-slate-900 dark:text-white">
                         {prod.name}
                       </h3>
-                      <p className="mt-1 font-mono-num text-xs opacity-70">{prod.barcode}</p>
+                      <p className="mt-1 font-mono-num text-[11px] text-slate-500 dark:text-slate-400">
+                        {prod.barcode}
+                      </p>
+                    </div>
+                    <div className="mt-3 border-t border-slate-100 pt-2.5 dark:border-slate-800">
+                      <HealthScoreInline product={prod} showBar />
                     </div>
                   </button>
                 ))}

@@ -5,24 +5,38 @@ import {
   ArrowLeft,
   ArrowLeftRight,
   Bookmark,
+  BookOpen,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Copy,
   ExternalLink,
+  HelpCircle,
   Info,
   Loader2,
+  MinusCircle,
   Plus,
   PlusCircle,
   QrCode,
+  RefreshCw,
+  ShieldCheck,
   Sparkles,
 } from 'lucide-react';
 import {useApp} from '../context/AppContext';
 import {formatMsg} from '../i18n/translations';
-import {getNutritionalHighlights, lookupProductByBarcode} from '../services/foodApi';
+import {
+  enrichExistingProductWithAi,
+  getNutritionalHighlights,
+  isProductDataIncomplete,
+  LookupProgressStep,
+  lookupProductByBarcode,
+} from '../services/foodApi';
+import {saltToSodiumMg} from '../utils/healthScore';
 import {parseAndExplainIngredients} from '../utils/ingredients';
-import {CatalogProductRecord} from '../types';
+import {AiFieldStatus, CatalogProductRecord} from '../types';
 import {ProductVisual} from '../components/ProductVisual';
+import {HealthScoreCard, HealthScoreInline} from '../components/HealthScoreCard';
 import {ManualProductModal} from '../components/ManualProductModal';
 import {ProductQrModal} from '../components/ProductQrModal';
 
@@ -46,7 +60,12 @@ export const ProductDetailPage: React.FC = () => {
 
   const [fetchedProduct, setFetchedProduct] = useState<CatalogProductRecord | null>(null);
   const [loading, setLoading] = useState(false);
+  const [lookupStep, setLookupStep] = useState<LookupProgressStep>('local');
+  const [refreshingLive, setRefreshingLive] = useState(false);
+  const [enrichingAi, setEnrichingAi] = useState(false);
   const [notFound, setNotFound] = useState(false);
+  const [notFoundAiAttempted, setNotFoundAiAttempted] = useState(false);
+  const [notFoundAiUnavailable, setNotFoundAiUnavailable] = useState(false);
   const [unitMode, setUnitMode] = useState<'100' | 'serving'>('100');
   const [expandedIngredient, setExpandedIngredient] = useState<string | null>(null);
   const [copiedUpc, setCopiedUpc] = useState(false);
@@ -77,7 +96,14 @@ export const ProductDetailPage: React.FC = () => {
 
     let cancelled = false;
     setLoading(true);
-    void lookupProductByBarcode(decodedId, cachedProducts).then((res) => {
+    setLookupStep('local');
+    setNotFoundAiAttempted(false);
+    setNotFoundAiUnavailable(false);
+    void lookupProductByBarcode(decodedId, cachedProducts, {
+      onStep: (step) => {
+        if (!cancelled) setLookupStep(step);
+      },
+    }).then((res) => {
       if (cancelled) return;
       setLoading(false);
       if (res.status === 'found') {
@@ -89,6 +115,10 @@ export const ProductDetailPage: React.FC = () => {
         setUnitMode(hasServing && res.product.servingLabel ? 'serving' : '100');
       } else {
         setNotFound(true);
+        if (res.status === 'not_found') {
+          setNotFoundAiAttempted(Boolean(res.aiAttempted));
+          setNotFoundAiUnavailable(Boolean(res.aiUnavailable));
+        }
       }
     });
 
@@ -97,6 +127,30 @@ export const ProductDetailPage: React.FC = () => {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [decodedId, localProduct?.barcode]);
+
+  const handleRefreshLiveApi = async () => {
+    if (!product || refreshingLive) return;
+    setRefreshingLive(true);
+    const res = await lookupProductByBarcode(product.barcode, cachedProducts, {
+      forceRefresh: true,
+    });
+    if (res.status === 'found') {
+      cacheProduct(res.product);
+      setFetchedProduct(res.product);
+    }
+    setRefreshingLive(false);
+  };
+
+  const handleEnrichWithAi = async () => {
+    if (!product || enrichingAi) return;
+    setEnrichingAi(true);
+    const res = await enrichExistingProductWithAi(product);
+    if (res.status === 'enriched') {
+      cacheProduct(res.product);
+      setFetchedProduct(res.product);
+    }
+    setEnrichingAi(false);
+  };
 
   const parsedIngredients = useMemo(
     () => parseAndExplainIngredients(product?.ingredientsText ?? null, t),
@@ -134,11 +188,22 @@ export const ProductDetailPage: React.FC = () => {
   };
 
   if (loading) {
+    const stepText =
+      lookupStep === 'ai'
+        ? t.lookupStepAi
+        : lookupStep === 'enrich'
+          ? t.lookupStepEnrich
+          : lookupStep === 'api'
+            ? t.lookupStepApi
+            : t.lookupStepLocal;
     return (
-      <div className="pop-card mx-auto max-w-lg bg-white dark:bg-[#1D1B24] p-10 text-center">
-        <Loader2 className="mx-auto h-9 w-9 animate-spin text-[#8B5CF6]" />
-        <h1 className="mt-4 font-display text-2xl font-extrabold">{t.fetchingProduct}</h1>
-        <p className="mt-1 font-mono-num text-xs opacity-70">{decodedId}</p>
+      <div className="fs-card mx-auto max-w-lg p-10 text-center">
+        <Loader2 className="mx-auto h-8 w-8 animate-spin text-teal-700 dark:text-teal-400" />
+        <h1 className="mt-4 font-display text-xl font-bold">{t.fetchingProduct}</h1>
+        <p className="mt-1.5 text-xs font-medium text-teal-700 dark:text-teal-300">{stepText}</p>
+        <p className="mt-1 font-mono-num text-xs text-slate-500 dark:text-slate-400">
+          {decodedId}
+        </p>
       </div>
     );
   }
@@ -146,25 +211,31 @@ export const ProductDetailPage: React.FC = () => {
   if (notFound || !product) {
     return (
       <div className="space-y-6">
-        <div className="pop-card mx-auto max-w-xl bg-white dark:bg-[#1D1B24] p-8 text-center">
-          <AlertCircle className="mx-auto h-10 w-10 text-[#FF4D94]" />
-          <h1 className="mt-3 font-display text-2xl font-extrabold">{t.notFoundTitle}</h1>
-          <p className="mt-2 font-mono-num text-xs font-bold text-[#8B5CF6] dark:text-[#C4B5FD]">
+        <div className="fs-card mx-auto max-w-xl p-8 text-center">
+          <AlertCircle className="mx-auto h-10 w-10 text-rose-600 dark:text-rose-400" />
+          <h1 className="mt-3 font-display text-xl font-bold">{t.notFoundTitle}</h1>
+          <p className="mt-2 font-mono-num text-xs font-semibold text-teal-700 dark:text-teal-400">
             {decodedId || '—'}
           </p>
-          <p className="mt-2 text-sm text-[#141414]/75 dark:text-[#FAF7F0]/75">{t.notFoundDesc}</p>
+          <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
+            {notFoundAiUnavailable
+              ? t.aiUnavailableNote
+              : notFoundAiAttempted
+                ? t.aiNotFoundNote
+                : t.notFoundDesc}
+          </p>
           <div className="mt-6 flex flex-wrap justify-center gap-3">
             <button
               type="button"
               onClick={() => setShowManualAdd(true)}
-              className="pop-btn inline-flex min-h-[44px] items-center gap-2 bg-[#38E59D] px-5 py-2 text-sm font-extrabold text-[#141414] cursor-pointer"
+              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-teal-700 px-5 py-2 text-sm font-semibold text-white transition-colors hover:bg-teal-800 dark:bg-teal-600 cursor-pointer"
             >
               <PlusCircle className="h-4 w-4" />
               <span>{t.addMissingProductBtn}</span>
             </button>
             <Link
               to="/scan"
-              className="pop-btn inline-flex min-h-[44px] items-center bg-[#FFE600] px-5 py-2 text-sm font-bold text-[#141414]"
+              className="inline-flex min-h-[42px] items-center rounded-xl border border-slate-200 bg-white px-5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
             >
               {t.productNotFoundBack}
             </Link>
@@ -198,11 +269,25 @@ export const ProductDetailPage: React.FC = () => {
 
   const activeUnitMode = unitMode === 'serving' && hasServingData ? 'serving' : '100';
   const values = activeUnitMode === 'serving' ? product.perServing : product.per100;
+  const sodiumMg = saltToSodiumMg(values.salt);
   const highlights = getNutritionalHighlights(product, t);
 
   const matchingDietPrefs = preferences.dietaryPreferences.filter((pref) =>
     product.dietaryTags.includes(pref),
   );
+
+  const sourceLabel =
+    product.verificationStatus === 'user_submitted'
+      ? t.userEntryBadge
+      : product.verificationStatus === 'ai_assisted'
+        ? t.aiSourceBadge
+        : product.aiLookupMeta?.mode === 'enriched'
+          ? t.aiEnrichedBadge
+          : product.dataSource.toLowerCase().includes('live')
+            ? t.liveApiSourceBadge
+            : t.localCatalogBadge;
+
+  const showAiEnrichBtn = isProductDataIncomplete(product);
 
   const nutritionRows = [
     {
@@ -210,24 +295,24 @@ export const ProductDetailPage: React.FC = () => {
       value: values.calories,
       unit: 'kcal',
       max: activeUnitMode === 'serving' ? 500 : 600,
-      color: 'bg-[#FFE600]',
+      color: 'bg-teal-600 dark:bg-teal-500',
     },
     {
       label: t.sugar,
       value: values.sugar,
       unit: 'g',
       max: activeUnitMode === 'serving' ? 40 : 35,
-      color: 'bg-[#FF4D94]',
+      color: 'bg-amber-500 dark:bg-amber-400',
     },
     {
       label: t.protein,
       value: values.protein,
       unit: 'g',
       max: activeUnitMode === 'serving' ? 25 : 30,
-      color: 'bg-[#38E59D]',
+      color: 'bg-emerald-600 dark:bg-emerald-500',
     },
     {
-      label: t.fat,
+      label: t.totalFat,
       value: values.fat,
       unit: 'g',
       subtext:
@@ -235,100 +320,155 @@ export const ProductDetailPage: React.FC = () => {
           ? `${t.saturatedFat}: ${values.saturatedFat}g`
           : undefined,
       max: activeUnitMode === 'serving' ? 25 : 35,
-      color: 'bg-[#8B5CF6]',
+      color: 'bg-sky-600 dark:bg-sky-500',
     },
     {
-      label: t.salt,
+      label: t.saltAndSodium,
       value: values.salt,
       unit: 'g',
+      subtext: sodiumMg !== null ? `${t.sodium}: ${sodiumMg} mg` : undefined,
       max: activeUnitMode === 'serving' ? 2.5 : 3.5,
-      color: 'bg-[#FFE600]',
+      color: 'bg-rose-500 dark:bg-rose-400',
     },
     {
       label: t.fiber,
       value: values.fiber,
       unit: 'g',
       max: activeUnitMode === 'serving' ? 15 : 15,
-      color: 'bg-[#38E59D]',
+      color: 'bg-emerald-600 dark:bg-emerald-500',
     },
   ];
 
-  const toneStyle = {
-    mint: 'bg-[#C7F9E2] dark:bg-[#19382B] text-[#141414] dark:text-[#FAF7F0]',
-    yellow: 'bg-[#FFF59D] dark:bg-[#3A3418] text-[#141414] dark:text-[#FAF7F0]',
-    pink: 'bg-[#FFD0E3] dark:bg-[#3A1E2D] text-[#141414] dark:text-[#FAF7F0]',
-    violet: 'bg-[#E5DBFF] dark:bg-[#2B2142] text-[#141414] dark:text-[#FAF7F0]',
+  const toneStyle: Record<'good' | 'caution' | 'limit' | 'info', string> = {
+    good: 'border-emerald-200 bg-emerald-50/70 text-emerald-900 dark:border-emerald-800/70 dark:bg-emerald-950/35 dark:text-emerald-200',
+    caution:
+      'border-amber-200 bg-amber-50/70 text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/35 dark:text-amber-200',
+    limit:
+      'border-rose-200 bg-rose-50/70 text-rose-900 dark:border-rose-800/70 dark:bg-rose-950/35 dark:text-rose-200',
+    info: 'border-slate-200 bg-slate-50 text-slate-800 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-200',
   };
 
   return (
     <div className="space-y-6">
-      {/* Top Bar */}
+      {/* Top Action Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <button
           type="button"
           onClick={() => navigate(-1)}
-          className="pop-btn inline-flex min-h-[44px] items-center gap-2 bg-white dark:bg-[#1D1B24] px-4 py-2 text-sm font-bold cursor-pointer"
+          className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
         >
           <ArrowLeft className="h-4 w-4" />
           <span>{t.back}</span>
         </button>
 
         <div className="flex flex-wrap items-center gap-2">
+          {showAiEnrichBtn && (
+            <button
+              type="button"
+              onClick={() => void handleEnrichWithAi()}
+              disabled={enrichingAi}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-800 transition-colors hover:bg-teal-100 disabled:opacity-60 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-300 cursor-pointer"
+            >
+              {enrichingAi ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5" />
+              )}
+              <span>{enrichingAi ? t.aiEnrichingBtn : t.aiEnrichBtn}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => void handleRefreshLiveApi()}
+            disabled={refreshingLive}
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-60 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 cursor-pointer"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${refreshingLive ? 'animate-spin' : ''}`} />
+            <span>{refreshingLive ? t.refreshingLiveData : t.refreshLiveData}</span>
+          </button>
+
           <button
             type="button"
             onClick={() => void copyBarcode(product.barcode)}
-            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border-2 border-[#141414] dark:border-[#4A455C] bg-white dark:bg-[#1D1B24] px-3 py-1 font-mono-num text-xs font-bold hover:bg-[#FFE600] hover:text-[#141414] cursor-pointer"
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-mono-num text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 cursor-pointer"
           >
-            {copiedUpc ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+            {copiedUpc ? (
+              <Check className="h-3.5 w-3.5 text-emerald-600" />
+            ) : (
+              <Copy className="h-3.5 w-3.5" />
+            )}
             <span>{copiedUpc ? t.copiedUpc : `${t.copyUpc}: ${product.barcode}`}</span>
           </button>
         </div>
       </div>
 
       {/* Hero Product Split */}
-      <section className="pop-card grid items-stretch gap-6 bg-white dark:bg-[#1D1B24] p-5 sm:p-7 lg:grid-cols-12">
-        <div className="lg:col-span-5">
+      <section className="fs-card grid items-stretch gap-6 p-5 sm:p-7 lg:grid-cols-12">
+        <div className="lg:col-span-4">
           <ProductVisual
             product={product}
-            className="aspect-[4/3] w-full rounded-[16px] lg:h-full lg:min-h-[260px]"
+            className="aspect-[4/3] w-full rounded-xl lg:h-full lg:min-h-[240px]"
           />
         </div>
 
-        <div className="flex flex-col justify-between gap-5 lg:col-span-7">
+        <div className="flex flex-col justify-between gap-5 lg:col-span-8">
           <div>
-            <p className="text-xs font-bold text-[#141414]/65 dark:text-[#FAF7F0]/65">
-              {product.brand} · {t.categories[product.category]} ·{' '}
-              {product.verificationStatus === 'verified' ? t.verifiedRecord : t.userAddedRecord}
+            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              {product.brand} · {t.categories[product.category]} · {sourceLabel}
             </p>
-            <h1 className="mt-1 font-display text-3xl font-extrabold leading-tight sm:text-4xl">
+            <h1 className="mt-1 font-display text-2xl font-bold leading-tight text-slate-900 dark:text-white sm:text-3xl">
               {product.name}
             </h1>
-            <p className="mt-2 text-sm leading-relaxed text-[#141414]/80 dark:text-[#FAF7F0]/80">
-              {t.servingSizeLabel}{' '}
-              <strong>{product.servingLabel || t.servingNotListed}</strong>
-            </p>
+
+            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-300">
+              <span>
+                {t.servingSizeLabel}{' '}
+                <strong className="font-semibold text-slate-900 dark:text-white">
+                  {product.servingLabel || t.servingNotListed}
+                </strong>
+              </span>
+              {product.nutriScoreGrade && (
+                <span>
+                  {t.nutriScoreLabel}:{' '}
+                  <strong className="font-mono-num uppercase text-slate-900 dark:text-white">
+                    {product.nutriScoreGrade}
+                  </strong>
+                </span>
+              )}
+              {product.novaGroup && (
+                <span>
+                  {t.novaGroupLabel}:{' '}
+                  <strong className="font-mono-num text-slate-900 dark:text-white">
+                    {product.novaGroup}
+                  </strong>
+                </span>
+              )}
+            </div>
 
             {product.dietaryTags.length > 0 && (
-              <div className="mt-3 text-xs font-semibold text-[#141414]/70 dark:text-[#FAF7F0]/70">
-                <span>{t.labelAttributes} </span>
+              <p className="mt-2.5 text-xs text-slate-500 dark:text-slate-400">
+                <span className="font-semibold text-slate-700 dark:text-slate-300">
+                  {t.labelAttributes}{' '}
+                </span>
                 {product.dietaryTags.map((tag) => t.dietaryTags[tag]).join(' · ')}
-              </div>
+              </p>
             )}
 
             {matchingDietPrefs.length > 0 && (
-              <p className="mt-2 text-xs font-bold text-[#15803D] dark:text-[#38E59D]">
+              <p className="mt-2 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
                 {t.matchesYourPrefs}{' '}
                 {matchingDietPrefs.map((tag) => t.dietaryTags[tag]).join(' · ')}
               </p>
             )}
           </div>
 
-          {/* Actions */}
-          <div className="flex flex-wrap items-center gap-3">
+          {/* Primary Actions */}
+          <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
               onClick={() => setShowQrModal(true)}
-              className="pop-btn inline-flex min-h-[46px] items-center gap-2 bg-[#FFE600] px-5 py-2 text-sm font-extrabold text-[#141414] whitespace-nowrap cursor-pointer"
+              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-teal-700 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 whitespace-nowrap cursor-pointer"
             >
               <QrCode className="h-4 w-4" />
               <span>{t.viewQrCode}</span>
@@ -337,10 +477,10 @@ export const ProductDetailPage: React.FC = () => {
             <button
               type="button"
               onClick={() => toggleSavedProduct(product.barcode)}
-              className={`pop-btn inline-flex min-h-[46px] items-center gap-2 px-4 py-2 text-sm font-bold whitespace-nowrap cursor-pointer ${
+              className={`inline-flex min-h-[42px] items-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
                 isSaved
-                  ? 'bg-[#FF4D94] text-[#141414]'
-                  : 'bg-[#FAF7F0] dark:bg-[#272433] text-[#141414] dark:text-[#FAF7F0]'
+                  ? 'border-teal-600 bg-teal-50 text-teal-800 dark:border-teal-500 dark:bg-teal-950/60 dark:text-teal-200'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
               }`}
             >
               <Bookmark className={`h-4 w-4 ${isSaved ? 'fill-current' : ''}`} />
@@ -350,10 +490,10 @@ export const ProductDetailPage: React.FC = () => {
             <button
               type="button"
               onClick={() => toggleLoggedToday(product.barcode)}
-              className={`pop-btn inline-flex min-h-[46px] items-center gap-2 px-4 py-2 text-sm font-bold whitespace-nowrap cursor-pointer ${
+              className={`inline-flex min-h-[42px] items-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
                 isLogged
-                  ? 'bg-[#38E59D] text-[#141414]'
-                  : 'bg-[#FAF7F0] dark:bg-[#272433] text-[#141414] dark:text-[#FAF7F0]'
+                  ? 'border-emerald-600 bg-emerald-50 text-emerald-800 dark:border-emerald-500 dark:bg-emerald-950/60 dark:text-emerald-200'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
               }`}
             >
               {isLogged ? <Check className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
@@ -362,7 +502,7 @@ export const ProductDetailPage: React.FC = () => {
 
             <Link
               to={`/compare?a=${encodeURIComponent(product.barcode)}`}
-              className="pop-btn inline-flex min-h-[46px] items-center gap-2 bg-white dark:bg-[#272433] px-4 py-2 text-sm font-bold whitespace-nowrap"
+              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 whitespace-nowrap"
             >
               <ArrowLeftRight className="h-4 w-4" />
               <span>{t.navCompare}</span>
@@ -370,22 +510,25 @@ export const ProductDetailPage: React.FC = () => {
 
             <Link
               to={`/alternatives?for=${encodeURIComponent(product.barcode)}`}
-              className="pop-btn inline-flex min-h-[46px] items-center gap-2 bg-[#8B5CF6] px-4 py-2 text-sm font-bold text-white whitespace-nowrap"
+              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 whitespace-nowrap"
             >
-              <Sparkles className="h-4 w-4" />
+              <Sparkles className="h-4 w-4 text-teal-700 dark:text-teal-400" />
               <span>{t.similarOptions}</span>
             </Link>
           </div>
         </div>
       </section>
 
+      {/* Prominent Food Health Score (0-100%) & Eat / Limit / Avoid Recommendation */}
+      <HealthScoreCard product={product} />
+
       {/* Nutritional Highlights */}
       {highlights.length > 0 && (
         <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {highlights.map((h) => (
-            <div key={h.label} className={`pop-card-alt p-4 ${toneStyle[h.tone]}`}>
-              <p className="font-display text-base font-extrabold">{h.label}</p>
-              <p className="mt-1 font-mono-num text-xs font-semibold opacity-85">{h.detail}</p>
+            <div key={h.label} className={`rounded-2xl border p-4 ${toneStyle[h.tone]}`}>
+              <p className="font-display text-sm font-bold">{h.label}</p>
+              <p className="mt-1 font-mono-num text-xs opacity-85">{h.detail}</p>
             </div>
           ))}
         </section>
@@ -393,26 +536,28 @@ export const ProductDetailPage: React.FC = () => {
 
       {/* Nutrition Facts + Ingredients 2-Column */}
       <div className="grid gap-6 lg:grid-cols-12">
-        <section className="pop-card bg-white dark:bg-[#1D1B24] p-6 lg:col-span-6">
+        <section className="fs-card p-6 lg:col-span-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="font-display text-xl font-extrabold">{t.nutritionFacts}</h2>
-              <p className="text-xs text-[#141414]/65 dark:text-[#FAF7F0]/65">
+              <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
+                {t.nutritionFacts}
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
                 {activeUnitMode === 'serving'
                   ? `${t.perServing}${product.servingLabel ? ` (${product.servingLabel})` : ''}`
                   : formatMsg(t.per100Unit, {unit: product.unitType})}
               </p>
             </div>
 
-            <div className="inline-flex rounded-xl border-2 border-[#141414] dark:border-[#4A455C] bg-[#FAF7F0] dark:bg-[#272433] p-1">
+            <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-800 dark:bg-slate-950">
               <button
                 type="button"
                 disabled={!hasServingData}
                 onClick={() => setUnitMode('serving')}
-                className={`min-h-[36px] rounded-lg px-3 py-1 text-xs font-bold whitespace-nowrap ${
+                className={`min-h-[34px] rounded-lg px-3 py-1 text-xs font-semibold whitespace-nowrap transition-colors ${
                   activeUnitMode === 'serving'
-                    ? 'bg-[#FFE600] text-[#141414] border border-[#141414]'
-                    : 'text-[#141414]/70 dark:text-[#FAF7F0]/70'
+                    ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
+                    : 'text-slate-600 dark:text-slate-400'
                 } ${!hasServingData ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'}`}
               >
                 {t.perServing}
@@ -420,10 +565,10 @@ export const ProductDetailPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setUnitMode('100')}
-                className={`min-h-[36px] rounded-lg px-3 py-1 text-xs font-bold whitespace-nowrap cursor-pointer ${
+                className={`min-h-[34px] rounded-lg px-3 py-1 text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
                   activeUnitMode === '100'
-                    ? 'bg-[#FFE600] text-[#141414] border border-[#141414]'
-                    : 'text-[#141414]/70 dark:text-[#FAF7F0]/70'
+                    ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
+                    : 'text-slate-600 dark:text-slate-400'
                 }`}
               >
                 {formatMsg(t.per100Unit, {unit: product.unitType})}
@@ -441,26 +586,28 @@ export const ProductDetailPage: React.FC = () => {
               return (
                 <div key={row.label} className="space-y-1.5">
                   <div className="flex items-baseline justify-between gap-2">
-                    <div>
-                      <span className="text-sm font-bold">{row.label}</span>
+                    <div className="min-w-0">
+                      <span className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+                        {row.label}
+                      </span>
                       {row.subtext && (
-                        <span className="ml-2 text-xs text-[#141414]/60 dark:text-[#FAF7F0]/60">
+                        <span className="ml-2 text-xs text-slate-500 dark:text-slate-400">
                           ({row.subtext})
                         </span>
                       )}
                     </div>
-                    <span className="font-mono-num text-sm font-extrabold">
+                    <span className="font-mono-num text-sm font-bold text-slate-900 dark:text-white whitespace-nowrap">
                       {isMissing ? (
-                        <span className="text-xs font-semibold opacity-60">{t.notListed}</span>
+                        <span className="text-xs font-normal text-slate-400">{t.notListed}</span>
                       ) : (
                         `${row.value} ${row.unit}`
                       )}
                     </span>
                   </div>
-                  <div className="h-3.5 w-full overflow-hidden rounded-md border-2 border-[#141414] dark:border-[#4A455C] bg-[#FAF7F0] dark:bg-[#272433]">
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
                     {!isMissing && widthPct > 0 && (
                       <div
-                        className={`h-full border-r-2 border-[#141414] transition-all duration-300 ${row.color}`}
+                        className={`h-full rounded-full transition-all duration-300 ${row.color}`}
                         style={{width: `${widthPct}%`}}
                       />
                     )}
@@ -470,27 +617,29 @@ export const ProductDetailPage: React.FC = () => {
             })}
           </div>
 
-          <div className="mt-6 border-t-2 border-[#141414]/15 dark:border-white/10 pt-4 text-xs text-[#141414]/75 dark:text-[#FAF7F0]/75">
-            <strong>{t.allergensLabel}</strong>{' '}
+          <div className="mt-6 border-t border-slate-200 pt-4 text-xs text-slate-600 dark:border-slate-800 dark:text-slate-300">
+            <strong className="font-semibold text-slate-900 dark:text-white">
+              {t.allergensLabel}
+            </strong>{' '}
             {product.allergens.length > 0 ? product.allergens.join(', ') : t.allergensFallback}
           </div>
         </section>
 
-        {/* Ingredients + Localized Simple Explanations */}
-        <section className="pop-card bg-white dark:bg-[#1D1B24] p-6 lg:col-span-6">
+        {/* Ingredients + Plain-Language Explanations */}
+        <section className="fs-card p-6 lg:col-span-6">
           <div>
-            <h2 className="font-display text-xl font-extrabold">{t.ingredientsTitle}</h2>
-            <p className="text-xs text-[#141414]/65 dark:text-[#FAF7F0]/65">
-              {t.ingredientsDesc}
-            </p>
+            <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
+              {t.ingredientsTitle}
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">{t.ingredientsDesc}</p>
           </div>
 
           {parsedIngredients.length === 0 ? (
-            <div className="mt-5 rounded-xl border-2 border-dashed border-[#141414]/30 dark:border-white/20 bg-[#FAF7F0] dark:bg-[#272433] p-5 text-xs font-semibold leading-relaxed text-[#141414]/75 dark:text-[#FAF7F0]/75">
+            <div className="mt-5 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-5 text-xs leading-relaxed text-slate-600 dark:border-slate-700 dark:bg-slate-900/60 dark:text-slate-400">
               {t.ingredientsUnavailable}
             </div>
           ) : (
-            <div className="mt-4 divide-y-2 divide-[#141414]/10 dark:divide-white/10">
+            <div className="mt-4 divide-y divide-slate-100 dark:divide-slate-800">
               {parsedIngredients.map((ing, idx) => {
                 const isOpen = expandedIngredient === ing.name || idx < 3;
                 return (
@@ -500,24 +649,24 @@ export const ProductDetailPage: React.FC = () => {
                       onClick={() =>
                         setExpandedIngredient((cur) => (cur === ing.name ? null : ing.name))
                       }
-                      className="flex min-h-[40px] w-full items-center justify-between gap-3 text-left cursor-pointer"
+                      className="flex min-h-[38px] w-full items-center justify-between gap-3 text-left cursor-pointer"
                     >
                       <div>
-                        <p className="text-sm font-extrabold">
+                        <p className="text-sm font-semibold text-slate-900 dark:text-white">
                           {idx + 1}. {ing.name}
                         </p>
-                        <p className="text-xs font-semibold text-[#8B5CF6] dark:text-[#C4B5FD]">
+                        <p className="text-xs font-medium text-teal-700 dark:text-teal-400">
                           {t.ingredientCategory} {t.ingredientRoles[ing.role]}
                         </p>
                       </div>
                       {isOpen ? (
-                        <ChevronUp className="h-4 w-4 shrink-0 opacity-60" />
+                        <ChevronUp className="h-4 w-4 shrink-0 text-slate-400" />
                       ) : (
-                        <ChevronDown className="h-4 w-4 shrink-0 opacity-60" />
+                        <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" />
                       )}
                     </button>
                     {isOpen && (
-                      <p className="mt-1.5 text-xs leading-relaxed text-[#141414]/80 dark:text-[#FAF7F0]/80">
+                      <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
                         {ing.explanation}
                       </p>
                     )}
@@ -529,73 +678,194 @@ export const ProductDetailPage: React.FC = () => {
         </section>
       </div>
 
-      {/* Similar Alternatives */}
+      {/* Similar Better Alternatives */}
       {suggestedAlternatives.length > 0 && (
-        <section className="pop-card bg-white dark:bg-[#1D1B24] p-6 space-y-4">
+        <section className="fs-card space-y-4 p-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="font-display text-xl font-extrabold">{t.similarAlternativesTitle}</h2>
-              <p className="text-xs text-[#141414]/65 dark:text-[#FAF7F0]/65">
+              <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
+                {t.similarAlternativesTitle}
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
                 {t.similarAlternativesSub}
               </p>
             </div>
             <Link
               to={`/alternatives?for=${encodeURIComponent(product.barcode)}`}
-              className="text-xs font-extrabold text-[#8B5CF6] dark:text-[#C4B5FD] underline decoration-2 underline-offset-4"
+              className="text-xs font-semibold text-teal-700 hover:underline dark:text-teal-400"
             >
               {t.viewAllOptions} →
             </Link>
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid gap-3.5 sm:grid-cols-3">
             {suggestedAlternatives.map((alt) => (
               <Link
                 key={alt.barcode}
                 to={`/product/${encodeURIComponent(alt.barcode)}`}
-                className="flex flex-col justify-between rounded-2xl border-2 border-[#141414] dark:border-[#4A455C] bg-[#FAF7F0] dark:bg-[#272433] p-3.5 transition-transform hover:-translate-y-0.5"
+                className="flex flex-col justify-between rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 transition-colors hover:border-teal-500/60 dark:border-slate-800 dark:bg-slate-900/70"
               >
                 <div className="flex items-center gap-3">
                   <ProductVisual product={alt} className="h-14 w-16 shrink-0 rounded-lg" />
                   <div className="min-w-0">
-                    <p className="truncate text-[11px] font-semibold opacity-70">{alt.brand}</p>
-                    <p className="line-clamp-2 font-display text-sm font-extrabold leading-tight">
+                    <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                      {alt.brand}
+                    </p>
+                    <p className="line-clamp-2 font-display text-sm font-bold leading-tight text-slate-900 dark:text-white">
                       {alt.name}
                     </p>
                   </div>
                 </div>
-                <p className="mt-2.5 font-mono-num text-[11px] font-bold opacity-80">
-                  {alt.per100.sugar !== null ? `${alt.per100.sugar}g ${t.sugar}` : t.notListed} ·{' '}
-                  {alt.per100.protein !== null ? `${alt.per100.protein}g ${t.protein}` : t.notListed}
-                </p>
+                <div className="mt-3 space-y-1.5 border-t border-slate-200/70 pt-2.5 dark:border-slate-800">
+                  <HealthScoreInline product={alt} showBar />
+                  <p className="font-mono-num text-[11px] text-slate-500 dark:text-slate-400">
+                    {alt.per100.sugar !== null ? `${alt.per100.sugar}g ${t.sugar}` : t.notListed} ·{' '}
+                    {alt.per100.protein !== null
+                      ? `${alt.per100.protein}g ${t.protein}`
+                      : t.notListed}
+                  </p>
+                </div>
               </Link>
             ))}
           </div>
         </section>
       )}
 
-      {/* Data Source & Disclaimer */}
-      <section className="pop-card-alt flex flex-wrap items-start justify-between gap-4 bg-[#FAF7F0] dark:bg-[#1D1B24] p-5">
-        <div className="flex items-start gap-3.5 max-w-3xl">
-          <Info className="mt-0.5 h-5 w-5 shrink-0 text-[#8B5CF6] dark:text-[#C4B5FD]" />
+      {/* AI-Assisted Online Lookup Field Verification & Grounded Reference Sources */}
+      {product.aiLookupMeta && (
+        <section className="fs-card space-y-4 p-6">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700 dark:bg-teal-950/60 dark:text-teal-300">
+                <ShieldCheck className="h-5 w-5" />
+              </div>
+              <div>
+                <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                  {t.aiVerificationTitle}
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  {t.aiVerificationSubtitle}
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-900">
+              <span className="text-slate-500 dark:text-slate-400">{t.aiConfidenceLabel}: </span>
+              <strong className="font-semibold text-slate-900 dark:text-white">
+                {product.aiLookupMeta.confidence === 'high'
+                  ? t.aiConfidenceHigh
+                  : product.aiLookupMeta.confidence === 'medium'
+                    ? t.aiConfidenceMedium
+                    : t.aiConfidenceLow}
+              </strong>
+            </div>
+          </div>
+
+          {Object.keys(product.aiLookupMeta.fieldStatus).length > 0 && (
+            <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-4">
+              {(
+                Object.entries(product.aiLookupMeta.fieldStatus) as [
+                  keyof typeof t.aiFieldLabels,
+                  AiFieldStatus,
+                ][]
+              ).map(([fieldKey, status]) => {
+                const label = t.aiFieldLabels[fieldKey] ?? fieldKey;
+                const badgeClass =
+                  status === 'verified'
+                    ? 'border-emerald-200 bg-emerald-50/70 text-emerald-900 dark:border-emerald-800/70 dark:bg-emerald-950/35 dark:text-emerald-200'
+                    : status === 'uncertain'
+                      ? 'border-amber-200 bg-amber-50/70 text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/35 dark:text-amber-200'
+                      : 'border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-400';
+                const StatusIcon =
+                  status === 'verified'
+                    ? CheckCircle2
+                    : status === 'uncertain'
+                      ? HelpCircle
+                      : MinusCircle;
+                const statusText =
+                  status === 'verified'
+                    ? t.aiStatusVerified
+                    : status === 'uncertain'
+                      ? t.aiStatusUncertain
+                      : t.aiStatusMissing;
+                return (
+                  <div
+                    key={fieldKey}
+                    className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${badgeClass}`}
+                  >
+                    <span className="truncate font-medium">{label}</span>
+                    <span className="inline-flex shrink-0 items-center gap-1 font-semibold">
+                      <StatusIcon className="h-3.5 w-3.5" />
+                      <span>{statusText}</span>
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {product.aiLookupMeta.sources.length > 0 && (
+            <div className="border-t border-slate-200 pt-3.5 dark:border-slate-800">
+              <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                {t.aiSourcesTitle}
+              </p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {product.aiLookupMeta.sources.map((src) => (
+                  <a
+                    key={src.url}
+                    href={src.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex max-w-xs items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-teal-800 transition-colors hover:border-teal-500 hover:bg-teal-50 dark:border-slate-700 dark:bg-slate-900 dark:text-teal-300"
+                  >
+                    <span className="truncate">{src.title}</span>
+                    <ExternalLink className="h-3 w-3 shrink-0" />
+                  </a>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {product.aiLookupMeta.notes && (
+            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+              {product.aiLookupMeta.notes}
+            </p>
+          )}
+        </section>
+      )}
+
+      {/* Data Source & Transparency Footer */}
+      <section className="fs-card flex flex-wrap items-start justify-between gap-4 p-5">
+        <div className="flex max-w-3xl items-start gap-3">
+          <Info className="mt-0.5 h-5 w-5 shrink-0 text-teal-700 dark:text-teal-400" />
           <div className="text-xs leading-relaxed">
-            <p className="font-display text-sm font-extrabold">
+            <p className="font-semibold text-slate-900 dark:text-white">
               {t.dataSourceLabel} {product.dataSource}
             </p>
-            <p className="mt-1 text-[#141414]/80 dark:text-[#FAF7F0]/80">{t.disclaimerText}</p>
+            <p className="mt-1 text-slate-600 dark:text-slate-400">{t.disclaimerText}</p>
           </div>
         </div>
 
-        {product.sourceUrl && (
-          <a
-            href={product.sourceUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="pop-btn inline-flex min-h-[40px] items-center gap-1.5 bg-white dark:bg-[#272433] px-3.5 py-1.5 text-xs font-bold whitespace-nowrap"
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            to="/how-it-works"
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
           >
-            <span>{t.openSourceLink}</span>
-            <ExternalLink className="h-3.5 w-3.5" />
-          </a>
-        )}
+            <BookOpen className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
+            <span>{t.navHowItWorks}</span>
+          </Link>
+          {product.sourceUrl && (
+            <a
+              href={product.sourceUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 whitespace-nowrap"
+            >
+              <span>{t.openSourceLink}</span>
+              <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+          )}
+        </div>
       </section>
 
       {showQrModal && (

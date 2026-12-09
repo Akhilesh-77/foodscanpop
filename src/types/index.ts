@@ -14,7 +14,24 @@ export type DietaryTag =
   | 'Low-Sugar Focus'
   | 'High-Protein Focus';
 
-export type VerificationStatus = 'verified' | 'user_submitted' | 'unverified';
+export type VerificationStatus = 'verified' | 'ai_assisted' | 'user_submitted' | 'unverified';
+
+export type AiFieldStatus = 'verified' | 'uncertain' | 'missing';
+
+export interface AiReferenceSource {
+  title: string;
+  url: string;
+}
+
+export interface AiLookupMetadata {
+  mode: 'discovered' | 'enriched';
+  confidence: 'high' | 'medium' | 'low';
+  retrievedAt: string;
+  model: string;
+  sources: AiReferenceSource[];
+  fieldStatus: Record<string, AiFieldStatus>;
+  notes?: string;
+}
 
 export interface NullableNutritionValues {
   calories: number | null; // kcal
@@ -50,6 +67,11 @@ export interface CatalogProductRecord {
   verificationStatus: VerificationStatus;
   dataSource: string;
   sourceUrl?: string;
+  cachedAt?: string;
+  nutriScoreGrade?: string | null;
+  novaGroup?: number | null;
+  nutritionImageUrl?: string | null;
+  aiLookupMeta?: AiLookupMetadata;
 }
 
 export interface ScanRecord {

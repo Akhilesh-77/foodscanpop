@@ -33,10 +33,10 @@ const DIET_OPTIONS: DietaryTag[] = [
 ];
 
 const AVATARS: {id: UserPreferences['avatarId']; label: string}[] = [
-  {id: 'zap', label: 'Zap'},
-  {id: 'berry', label: 'Berry'},
-  {id: 'avocado', label: 'Avo'},
-  {id: 'bolt', label: 'Star'},
+  {id: 'zap', label: 'Shield'},
+  {id: 'berry', label: 'Apple'},
+  {id: 'avocado', label: 'Leaf'},
+  {id: 'bolt', label: 'Spark'},
 ];
 
 export const ProfilePage: React.FC = () => {
@@ -79,19 +79,19 @@ export const ProfilePage: React.FC = () => {
     <div className="relative space-y-6 pb-10">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-xs font-bold text-[#8B5CF6] dark:text-[#C4B5FD]">
+          <p className="text-xs font-semibold text-teal-700 dark:text-teal-400">
             {t.profileSubtitle}
           </p>
-          <h1 className="font-display text-3xl font-extrabold tracking-tight">
+          <h1 className="mt-0.5 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl">
             {t.profileTitle}
           </h1>
         </div>
 
-        <div className="inline-flex items-center gap-2 text-xs font-bold text-[#141414]/75 dark:text-[#FAF7F0]/75">
+        <div className="inline-flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-400">
           {isOnline ? (
-            <Wifi className="h-4 w-4 text-[#15803D] dark:text-[#38E59D]" />
+            <Wifi className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
           ) : (
-            <WifiOff className="h-4 w-4 text-[#FF4D94]" />
+            <WifiOff className="h-4 w-4 text-rose-600 dark:text-rose-400" />
           )}
           <span>{isOnline ? t.onlineStatus : t.offlineStatus}</span>
         </div>
@@ -100,19 +100,22 @@ export const ProfilePage: React.FC = () => {
       {statusMessage && (
         <div
           role="status"
-          className="pop-card-alt bg-[#38E59D] px-4 py-3 text-sm font-extrabold text-[#141414]"
+          className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
         >
           {statusMessage}
         </div>
       )}
 
       <div className="grid gap-6 lg:grid-cols-12">
-        {/* Identity & Avatar */}
-        <section className="pop-card bg-white dark:bg-[#1D1B24] p-6 lg:col-span-6 space-y-5">
+        {/* Identity & Dietary Preferences */}
+        <section className="fs-card space-y-5 p-6 lg:col-span-6">
           <div className="flex items-center gap-4">
             <UserAvatar avatarId={preferences.avatarId} size="lg" />
             <div className="flex-1">
-              <label htmlFor="profile-name" className="block text-xs font-bold">
+              <label
+                htmlFor="profile-name"
+                className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
+              >
                 {t.displayNameLabel}
               </label>
               <input
@@ -121,13 +124,15 @@ export const ProfilePage: React.FC = () => {
                 value={preferences.displayName}
                 onChange={(e) => updatePreferences({displayName: e.target.value})}
                 maxLength={24}
-                className="pop-input mt-1 min-h-[44px] w-full bg-[#FAF7F0] dark:bg-[#272433] px-3.5 text-sm font-bold text-[#141414] dark:text-[#FAF7F0]"
+                className="fs-input mt-1 min-h-[42px] w-full px-3.5 text-sm font-semibold"
               />
             </div>
           </div>
 
           <div>
-            <p className="text-xs font-bold">{t.avatarLabel}</p>
+            <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+              {t.avatarLabel}
+            </p>
             <div className="mt-2.5 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
               {AVATARS.map((av) => {
                 const selected = preferences.avatarId === av.id;
@@ -136,10 +141,10 @@ export const ProfilePage: React.FC = () => {
                     key={av.id}
                     type="button"
                     onClick={() => updatePreferences({avatarId: av.id})}
-                    className={`flex min-h-[48px] flex-col items-center gap-1.5 rounded-xl border-2 border-[#141414] dark:border-[#4A455C] p-2.5 text-xs font-bold cursor-pointer ${
+                    className={`flex min-h-[48px] flex-col items-center gap-1.5 rounded-xl border p-2.5 text-xs font-semibold transition-colors cursor-pointer ${
                       selected
-                        ? 'bg-[#FFE600] text-[#141414] shadow-[3px_3px_0px_#141414]'
-                        : 'bg-[#FAF7F0] dark:bg-[#272433]'
+                        ? 'border-teal-600 bg-teal-50 text-teal-900 dark:border-teal-500 dark:bg-teal-950/60 dark:text-teal-100'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
                     }`}
                   >
                     <UserAvatar avatarId={av.id} size="sm" />
@@ -150,12 +155,11 @@ export const ProfilePage: React.FC = () => {
             </div>
           </div>
 
-          {/* Dietary Preferences */}
-          <div className="border-t-2 border-[#141414]/15 dark:border-white/10 pt-5">
-            <h2 className="font-display text-lg font-extrabold">{t.dietPrefsTitle}</h2>
-            <p className="mt-0.5 text-xs text-[#141414]/65 dark:text-[#FAF7F0]/65">
-              {t.dietPrefsDesc}
-            </p>
+          <div className="border-t border-slate-200 pt-5 dark:border-slate-800">
+            <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
+              {t.dietPrefsTitle}
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{t.dietPrefsDesc}</p>
             <div className="mt-3 flex flex-wrap gap-2">
               {DIET_OPTIONS.map((tag) => {
                 const active = preferences.dietaryPreferences.includes(tag);
@@ -164,10 +168,10 @@ export const ProfilePage: React.FC = () => {
                     key={tag}
                     type="button"
                     onClick={() => toggleDietaryPreference(tag)}
-                    className={`min-h-[40px] rounded-xl border-2 border-[#141414] dark:border-[#4A455C] px-3.5 py-1.5 text-xs font-bold cursor-pointer ${
+                    className={`min-h-[38px] rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                       active
-                        ? 'bg-[#38E59D] text-[#141414] shadow-[2px_2px_0px_#141414]'
-                        : 'bg-[#FAF7F0] dark:bg-[#272433]'
+                        ? 'border-teal-600 bg-teal-50 text-teal-900 dark:border-teal-500 dark:bg-teal-950/60 dark:text-teal-100'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
                     }`}
                   >
                     {active ? `✓ ${t.dietaryTags[tag]}` : t.dietaryTags[tag]}
@@ -178,13 +182,14 @@ export const ProfilePage: React.FC = () => {
           </div>
         </section>
 
-        {/* Theme, Language (All 12), Accessibility */}
-        <section className="pop-card bg-white dark:bg-[#1D1B24] p-6 lg:col-span-6 space-y-6">
-          {/* Language (All 12 Languages) */}
+        {/* Language (All 12), Theme, Accessibility */}
+        <section className="fs-card space-y-6 p-6 lg:col-span-6">
           <div>
             <div className="flex items-center gap-2">
-              <Globe className="h-4 w-4 text-[#8B5CF6]" />
-              <h2 className="font-display text-lg font-extrabold">{t.language}</h2>
+              <Globe className="h-4 w-4 text-teal-700 dark:text-teal-400" />
+              <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                {t.language}
+              </h2>
             </div>
             <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
               {SUPPORTED_LANGUAGES.map((lang) => {
@@ -194,16 +199,18 @@ export const ProfilePage: React.FC = () => {
                     key={lang.code}
                     type="button"
                     onClick={() => updatePreferences({language: lang.code})}
-                    className={`flex min-h-[48px] flex-col items-start justify-center rounded-xl border-2 border-[#141414] dark:border-[#4A455C] px-3 py-1.5 text-left cursor-pointer ${
+                    className={`flex min-h-[48px] flex-col items-start justify-center rounded-xl border px-3 py-1.5 text-left transition-colors cursor-pointer ${
                       active
-                        ? 'bg-[#8B5CF6] text-white shadow-[3px_3px_0px_#141414]'
-                        : 'bg-[#FAF7F0] dark:bg-[#272433]'
+                        ? 'border-teal-600 bg-teal-50 text-teal-900 dark:border-teal-500 dark:bg-teal-950/60 dark:text-teal-100'
+                        : 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200'
                     }`}
                   >
-                    <span className="text-xs font-extrabold leading-tight">{lang.nativeName}</span>
+                    <span className="text-xs font-semibold leading-tight">{lang.nativeName}</span>
                     <span
-                      className={`text-[10px] font-semibold ${
-                        active ? 'text-white/80' : 'text-[#141414]/60 dark:text-[#FAF7F0]/60'
+                      className={`text-[10px] ${
+                        active
+                          ? 'text-teal-700 dark:text-teal-300'
+                          : 'text-slate-500 dark:text-slate-400'
                       }`}
                     >
                       {lang.englishName}
@@ -214,11 +221,12 @@ export const ProfilePage: React.FC = () => {
             </div>
           </div>
 
-          {/* Theme */}
-          <div className="border-t-2 border-[#141414]/15 dark:border-white/10 pt-5">
+          <div className="border-t border-slate-200 pt-5 dark:border-slate-800">
             <div className="flex items-center gap-2">
-              <Palette className="h-4 w-4 text-[#FF4D94]" />
-              <h2 className="font-display text-lg font-extrabold">{t.themeTitle}</h2>
+              <Palette className="h-4 w-4 text-teal-700 dark:text-teal-400" />
+              <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                {t.themeTitle}
+              </h2>
             </div>
             <div className="mt-3 grid grid-cols-3 gap-2.5">
               {themes.map((th) => (
@@ -226,10 +234,10 @@ export const ProfilePage: React.FC = () => {
                   key={th.id}
                   type="button"
                   onClick={() => updatePreferences({theme: th.id})}
-                  className={`min-h-[44px] rounded-xl border-2 border-[#141414] dark:border-[#4A455C] px-3 py-2 text-xs font-bold cursor-pointer ${
+                  className={`min-h-[42px] rounded-xl border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
                     preferences.theme === th.id
-                      ? 'bg-[#FFE600] text-[#141414] shadow-[3px_3px_0px_#141414]'
-                      : 'bg-[#FAF7F0] dark:bg-[#272433]'
+                      ? 'border-teal-600 bg-teal-50 text-teal-900 dark:border-teal-500 dark:bg-teal-950/60 dark:text-teal-100'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
                   }`}
                 >
                   {th.label}
@@ -238,13 +246,14 @@ export const ProfilePage: React.FC = () => {
             </div>
           </div>
 
-          {/* Accessibility */}
-          <div className="border-t-2 border-[#141414]/15 dark:border-white/10 pt-5">
+          <div className="border-t border-slate-200 pt-5 dark:border-slate-800">
             <div className="flex items-center gap-2">
-              <Accessibility className="h-4 w-4 text-[#38E59D]" />
-              <h2 className="font-display text-lg font-extrabold">{t.accessibilityTitle}</h2>
+              <Accessibility className="h-4 w-4 text-teal-700 dark:text-teal-400" />
+              <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                {t.accessibilityTitle}
+              </h2>
             </div>
-            <div className="mt-3 space-y-3">
+            <div className="mt-3 space-y-2.5">
               {[
                 {
                   key: 'largeText' as const,
@@ -266,19 +275,19 @@ export const ProfilePage: React.FC = () => {
                 return (
                   <label
                     key={item.key}
-                    className="flex min-h-[52px] cursor-pointer items-center justify-between gap-4 rounded-xl border-2 border-[#141414]/20 dark:border-white/15 bg-[#FAF7F0] dark:bg-[#272433] px-4 py-2.5"
+                    className="flex min-h-[50px] cursor-pointer items-center justify-between gap-4 rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-2.5 dark:border-slate-800 dark:bg-slate-900/70"
                   >
                     <div>
-                      <p className="text-sm font-bold">{item.label}</p>
-                      <p className="text-xs text-[#141414]/65 dark:text-[#FAF7F0]/65">
-                        {item.desc}
+                      <p className="text-sm font-semibold text-slate-900 dark:text-white">
+                        {item.label}
                       </p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">{item.desc}</p>
                     </div>
                     <input
                       type="checkbox"
                       checked={enabled}
                       onChange={(e) => updatePreferences({[item.key]: e.target.checked})}
-                      className="h-5 w-5 accent-[#8B5CF6] cursor-pointer"
+                      className="h-4 w-4 accent-teal-700 cursor-pointer"
                     />
                   </label>
                 );
@@ -290,12 +299,14 @@ export const ProfilePage: React.FC = () => {
 
       {/* PWA Install + Local Data Management */}
       <div className="grid gap-6 lg:grid-cols-12">
-        <section className="pop-card bg-[#FFE600] p-6 text-[#141414] lg:col-span-6">
+        <section className="fs-card p-6 lg:col-span-6">
           <div className="flex items-center gap-2.5">
-            <Smartphone className="h-5 w-5" />
-            <h2 className="font-display text-xl font-extrabold">{t.installSectionTitle}</h2>
+            <Smartphone className="h-5 w-5 text-teal-700 dark:text-teal-400" />
+            <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
+              {t.installSectionTitle}
+            </h2>
           </div>
-          <p className="mt-2 text-xs font-semibold leading-relaxed text-[#141414]/85">
+          <p className="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
             {t.installSectionDesc}
           </p>
           <div className="mt-4">
@@ -303,16 +314,18 @@ export const ProfilePage: React.FC = () => {
           </div>
         </section>
 
-        <section className="pop-card bg-white dark:bg-[#1D1B24] p-6 lg:col-span-6 space-y-4">
-          <h2 className="font-display text-xl font-extrabold">{t.dataControlsTitle}</h2>
-          <div className="flex flex-wrap gap-3">
+        <section className="fs-card space-y-4 p-6 lg:col-span-6">
+          <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
+            {t.dataControlsTitle}
+          </h2>
+          <div className="flex flex-wrap gap-2.5">
             <button
               type="button"
               onClick={() => {
                 updatePreferences({onboardingComplete: false});
                 navigate('/onboarding');
               }}
-              className="pop-btn inline-flex min-h-[44px] items-center gap-2 bg-[#FAF7F0] dark:bg-[#272433] px-4 py-2 text-xs font-bold cursor-pointer"
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 cursor-pointer"
             >
               <RotateCcw className="h-4 w-4" />
               <span>{t.replayOnboarding}</span>
@@ -324,7 +337,7 @@ export const ProfilePage: React.FC = () => {
                 resetSampleHistory();
                 flashStatus(t.historyRestoredMsg);
               }}
-              className="pop-btn inline-flex min-h-[44px] items-center gap-2 bg-[#38E59D] px-4 py-2 text-xs font-bold text-[#141414] cursor-pointer"
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-teal-200 bg-teal-50 px-4 py-2 text-xs font-semibold text-teal-900 transition-colors hover:bg-teal-100/70 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200 cursor-pointer"
             >
               <span>{t.restoreSample}</span>
             </button>
@@ -332,7 +345,7 @@ export const ProfilePage: React.FC = () => {
             <button
               type="button"
               onClick={() => setConfirmClear(true)}
-              className="pop-btn inline-flex min-h-[44px] items-center gap-2 bg-[#FF4D94] px-4 py-2 text-xs font-extrabold text-[#141414] cursor-pointer"
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-800 transition-colors hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300 cursor-pointer"
             >
               <Trash2 className="h-4 w-4" />
               <span>{t.clearAllHistory}</span>
@@ -340,8 +353,8 @@ export const ProfilePage: React.FC = () => {
           </div>
 
           {confirmClear && (
-            <div className="rounded-xl border-2 border-[#141414] bg-[#FFD0E3] p-4 text-[#141414]">
-              <p className="text-xs font-extrabold">{t.confirmClearText}</p>
+            <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-rose-950 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-100">
+              <p className="text-xs font-semibold">{t.confirmClearText}</p>
               <div className="mt-3 flex gap-2.5">
                 <button
                   type="button"
@@ -350,14 +363,14 @@ export const ProfilePage: React.FC = () => {
                     setConfirmClear(false);
                     flashStatus(t.historyClearedMsg);
                   }}
-                  className="pop-btn min-h-[40px] bg-[#141414] px-4 py-1.5 text-xs font-bold text-white cursor-pointer"
+                  className="min-h-[38px] rounded-lg bg-rose-700 px-4 py-1.5 text-xs font-semibold text-white hover:bg-rose-800 cursor-pointer"
                 >
                   {t.yesClearAll}
                 </button>
                 <button
                   type="button"
                   onClick={() => setConfirmClear(false)}
-                  className="pop-btn min-h-[40px] bg-white px-4 py-1.5 text-xs font-bold text-[#141414] cursor-pointer"
+                  className="min-h-[38px] rounded-lg border border-slate-200 bg-white px-4 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                 >
                   {t.cancel}
                 </button>
@@ -374,7 +387,7 @@ export const ProfilePage: React.FC = () => {
           onClick={() => setToolsOpen(true)}
           aria-label={t.projectToolsLabel}
           title={t.projectToolsLabel}
-          className="inline-flex h-10 w-10 items-center justify-center rounded-xl border-2 border-[#141414]/25 dark:border-white/20 bg-white/70 dark:bg-[#1D1B24]/70 text-[#141414]/55 dark:text-[#FAF7F0]/55 hover:border-[#141414] hover:bg-[#FFE600] hover:text-[#141414] transition-colors cursor-pointer"
+          className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-400 transition-colors hover:border-teal-500 hover:text-teal-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-500 dark:hover:text-teal-400 cursor-pointer"
         >
           <Wrench className="h-4 w-4" />
         </button>
@@ -386,22 +399,22 @@ export const ProfilePage: React.FC = () => {
           role="dialog"
           aria-modal="true"
           aria-labelledby="project-tools-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#141414]/75 p-4 backdrop-blur-[2px]"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
           onClick={() => setToolsOpen(false)}
         >
           <div
-            className="pop-card w-full max-w-md bg-[#FAF7F0] dark:bg-[#1D1B24] p-5 sm:p-6 text-[#141414] dark:text-[#FAF7F0]"
+            className="fs-card w-full max-w-md p-5 sm:p-6"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">
               <div>
-                <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#8B5CF6] dark:text-[#C4B5FD]">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-teal-700 dark:text-teal-400">
                   {t.projectToolsLabel}
                 </p>
-                <h2 id="project-tools-title" className="mt-1 font-display text-2xl font-extrabold">
+                <h2 id="project-tools-title" className="mt-1 font-display text-xl font-bold">
                   {t.projectToolsTitle}
                 </h2>
-                <p className="mt-1 text-xs text-[#141414]/70 dark:text-[#FAF7F0]/70">
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                   {t.projectToolsDesc}
                 </p>
               </div>
@@ -409,9 +422,9 @@ export const ProfilePage: React.FC = () => {
                 type="button"
                 onClick={() => setToolsOpen(false)}
                 aria-label={t.close}
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border-2 border-[#141414] dark:border-[#FAF7F0] bg-white dark:bg-[#272433] cursor-pointer"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 cursor-pointer"
               >
-                <X className="h-5 w-5" />
+                <X className="h-4 w-4" />
               </button>
             </div>
 
@@ -419,35 +432,37 @@ export const ProfilePage: React.FC = () => {
               <Link
                 to="/directory"
                 onClick={() => setToolsOpen(false)}
-                className="pop-card-alt flex items-center gap-3.5 bg-[#FFE600] p-4 text-[#141414] transition-transform hover:-translate-y-0.5"
+                className="flex items-center gap-3.5 rounded-xl border border-slate-200 bg-slate-50 p-4 transition-colors hover:border-teal-500 dark:border-slate-800 dark:bg-slate-900/80"
               >
-                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border-2 border-[#141414] bg-white">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700 dark:bg-teal-950/60 dark:text-teal-300">
                   <QrCode className="h-5 w-5" />
                 </span>
                 <div className="min-w-0 flex-1">
-                  <p className="font-display text-base font-extrabold">{t.openDirectoryTool}</p>
-                  <p className="text-xs font-semibold text-[#141414]/75">
+                  <p className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                    {t.openDirectoryTool}
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
                     {t.openDirectoryToolDesc}
                   </p>
                 </div>
-                <ArrowRight className="h-4 w-4 shrink-0" />
+                <ArrowRight className="h-4 w-4 shrink-0 text-slate-400" />
               </Link>
 
               <Link
                 to="/project-tools/data-explorer"
                 onClick={() => setToolsOpen(false)}
-                className="pop-card-alt flex items-center gap-3.5 bg-[#141414] p-4 text-[#FAF7F0] transition-transform hover:-translate-y-0.5"
+                className="flex items-center gap-3.5 rounded-xl border border-slate-800 bg-[#0D1117] p-4 text-slate-100 transition-colors hover:border-emerald-500/70"
               >
-                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border-2 border-[#38E59D] bg-[#1D1B24] text-[#38E59D]">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-500/40 bg-emerald-950/60 text-emerald-400">
                   <Database className="h-5 w-5" />
                 </span>
                 <div className="min-w-0 flex-1">
-                  <p className="font-display text-base font-extrabold">{t.openDataExplorerTool}</p>
-                  <p className="text-xs font-medium text-[#FAF7F0]/75">
-                    {t.openDataExplorerToolDesc}
+                  <p className="font-display text-sm font-bold text-white">
+                    {t.openDataExplorerTool}
                   </p>
+                  <p className="text-xs text-slate-400">{t.openDataExplorerToolDesc}</p>
                 </div>
-                <ArrowRight className="h-4 w-4 shrink-0 text-[#38E59D]" />
+                <ArrowRight className="h-4 w-4 shrink-0 text-emerald-400" />
               </Link>
             </div>
           </div>

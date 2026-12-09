@@ -2,7 +2,7 @@ import {CatalogProductRecord, LanguageCode} from '../types';
 import {extractBarcodeFromScan} from './barcode';
 
 export type VoiceCommandAction =
-  | {type: 'navigate'; path: string; labelKey: 'navScan' | 'navSaved' | 'navHome' | 'navCompare' | 'navAlternatives' | 'navProfile' | 'navReceipt' | 'directoryTitle' | 'explorerTitle'}
+  | {type: 'navigate'; path: string; labelKey: 'navScan' | 'navSaved' | 'navHome' | 'navCompare' | 'navAlternatives' | 'navProfile' | 'navReceipt' | 'navHowItWorks' | 'directoryTitle' | 'explorerTitle'}
   | {type: 'search'; query: string}
   | {type: 'product_details'; productId?: string; productName?: string}
   | {type: 'change_language'; language: LanguageCode}
@@ -198,6 +198,25 @@ const PROFILE_KEYWORDS = [
   'profil',
 ];
 
+const HOW_IT_WORKS_KEYWORDS = [
+  'how it works',
+  'how foodscan works',
+  'model',
+  'algorithm',
+  'methodology',
+  'कैसे काम करता',
+  'ಹೇಗೆ ಕೆಲಸ',
+  'ఎలా పనిచేస్తుంది',
+  'எப்படி செயல்படுகிறது',
+  'എങ്ങനെ പ്രവർത്തിക്കുന്നു',
+  'कसे काम करते',
+  'কিভাবে কাজ করে',
+  'કેવી રીતે કામ કરે',
+  'ਕਿਵੇਂ ਕੰਮ ਕਰਦਾ',
+  'cómo funciona',
+  'comment ça marche',
+];
+
 const HOME_KEYWORDS = [
   'go to home',
   'go home',
@@ -370,6 +389,9 @@ export function parseVoiceCommand(
   }
   if (includesAny(normalized, PROFILE_KEYWORDS)) {
     return {type: 'navigate', path: '/profile', labelKey: 'navProfile'};
+  }
+  if (includesAny(normalized, HOW_IT_WORKS_KEYWORDS)) {
+    return {type: 'navigate', path: '/how-it-works', labelKey: 'navHowItWorks'};
   }
   if (includesAny(normalized, HOME_KEYWORDS)) {
     return {type: 'navigate', path: '/home', labelKey: 'navHome'};

@@ -15,12 +15,12 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: '/',
-          name: 'FoodScan POP – Smart Food Health Analyzer',
-          short_name: 'FoodScan POP',
+          name: 'FoodScan – Smart Food Health Analyzer',
+          short_name: 'FoodScan',
           description:
-            "What's really in your food? Scan barcodes, decode nutrition facts, compare packaged foods, and find better alternatives.",
-          theme_color: '#FFE600',
-          background_color: '#FAF7F0',
+            'Scan barcodes, inspect real nutrition facts, check transparent 0–100% Food Health Scores, and compare packaged foods side-by-side.',
+          theme_color: '#0F766E',
+          background_color: '#F8FAFC',
           display: 'standalone',
           start_url: '/',
           scope: '/',

@@ -31,12 +31,12 @@ export const LanguageSelector: React.FC<LanguageSelectorProps> = ({compact = fal
         title={t.chooseLanguage}
         className={
           compact
-            ? 'pop-btn inline-flex h-10 items-center gap-1.5 bg-white dark:bg-[#272433] px-3 text-xs font-extrabold text-[#141414] dark:text-[#FAF7F0] cursor-pointer'
-            : 'pop-btn inline-flex min-h-[42px] items-center gap-2 bg-white dark:bg-[#272433] px-3.5 py-2 text-xs font-extrabold text-[#141414] dark:text-[#FAF7F0] cursor-pointer'
+            ? 'inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer'
+            : 'inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer'
         }
       >
-        <Globe className="h-4 w-4 shrink-0 text-[#8B5CF6]" />
-        <span className="truncate max-w-[92px]">{current.nativeName}</span>
+        <Globe className="h-4 w-4 shrink-0 text-teal-700 dark:text-teal-400" />
+        <span className="max-w-[92px] truncate">{current.nativeName}</span>
       </button>
 
       {open && (
@@ -44,17 +44,19 @@ export const LanguageSelector: React.FC<LanguageSelectorProps> = ({compact = fal
           role="dialog"
           aria-modal="true"
           aria-labelledby="lang-modal-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#141414]/75 p-4 backdrop-blur-[2px]"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
           onClick={() => setOpen(false)}
         >
           <div
-            className="pop-card relative w-full max-w-lg max-h-[90vh] overflow-y-auto bg-[#FAF7F0] dark:bg-[#1D1B24] p-5 sm:p-6 text-[#141414] dark:text-[#FAF7F0]"
+            className="fs-card relative max-h-[90vh] w-full max-w-lg overflow-y-auto p-5 sm:p-6"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <Globe className="h-5 w-5 text-[#8B5CF6]" />
-                <h2 id="lang-modal-title" className="font-display text-xl font-extrabold">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-teal-50 text-teal-700 dark:bg-teal-950/60 dark:text-teal-300">
+                  <Globe className="h-4 w-4" />
+                </div>
+                <h2 id="lang-modal-title" className="font-display text-lg font-bold">
                   {t.chooseLanguage}
                 </h2>
               </div>
@@ -62,9 +64,9 @@ export const LanguageSelector: React.FC<LanguageSelectorProps> = ({compact = fal
                 type="button"
                 onClick={() => setOpen(false)}
                 aria-label={t.close}
-                className="flex h-10 w-10 items-center justify-center rounded-xl border-2 border-[#141414] dark:border-[#FAF7F0] bg-white dark:bg-[#272433] cursor-pointer"
+                className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 cursor-pointer"
               >
-                <X className="h-5 w-5" />
+                <X className="h-4 w-4" />
               </button>
             </div>
 
@@ -79,19 +81,23 @@ export const LanguageSelector: React.FC<LanguageSelectorProps> = ({compact = fal
                       updatePreferences({language: lang.code});
                       setOpen(false);
                     }}
-                    className={`flex min-h-[58px] flex-col items-start justify-center rounded-xl border-2 border-[#141414] dark:border-[#4A455C] px-3.5 py-2 text-left cursor-pointer ${
+                    className={`flex min-h-[58px] flex-col items-start justify-center rounded-xl border px-3.5 py-2 text-left transition-colors cursor-pointer ${
                       active
-                        ? 'bg-[#FFE600] text-[#141414] shadow-[3px_3px_0px_#141414]'
-                        : 'bg-white dark:bg-[#272433] hover:bg-[#FAF7F0] dark:hover:bg-[#312D40]'
+                        ? 'border-teal-600 bg-teal-50 text-teal-900 dark:border-teal-500 dark:bg-teal-950/60 dark:text-teal-100'
+                        : 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800/80'
                     }`}
                   >
-                    <span className="flex w-full items-center justify-between gap-1 text-sm font-extrabold">
+                    <span className="flex w-full items-center justify-between gap-1 text-sm font-semibold">
                       <span className="truncate">{lang.nativeName}</span>
-                      {active && <Check className="h-4 w-4 shrink-0" />}
+                      {active && (
+                        <Check className="h-4 w-4 shrink-0 text-teal-700 dark:text-teal-400" />
+                      )}
                     </span>
                     <span
-                      className={`text-[11px] font-semibold ${
-                        active ? 'text-[#141414]/75' : 'text-[#141414]/60 dark:text-[#FAF7F0]/60'
+                      className={`text-[11px] ${
+                        active
+                          ? 'text-teal-700 dark:text-teal-300'
+                          : 'text-slate-500 dark:text-slate-400'
                       }`}
                     >
                       {lang.englishName}

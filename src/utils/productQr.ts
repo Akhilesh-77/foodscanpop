@@ -2,16 +2,16 @@ import QRCode from 'qrcode';
 import {CatalogProductRecord} from '../types';
 
 /**
- * Builds the canonical, scannable product URL encoded inside every FoodScan POP QR code.
+ * Builds the canonical, scannable product URL encoded inside every FoodScan QR code.
  * Uses the existing product UPC/barcode as the exact stable identifier so scanning it
- * in FoodScan POP (or any phone camera) resolves straight to that exact product.
+ * in FoodScan (or any phone camera) resolves straight to that exact product.
  */
 export function buildProductQrUrl(barcode: string): string {
   const cleanCode = barcode.trim();
   const origin =
     typeof window !== 'undefined' && window.location?.origin
       ? window.location.origin
-      : 'https://foodscan-pop.app';
+      : 'https://foodscan.app';
   return `${origin}/product/${encodeURIComponent(cleanCode)}`;
 }
 
@@ -25,7 +25,7 @@ export async function generateProductQrDataUrl(barcode: string): Promise<string>
     margin: 4,
     errorCorrectionLevel: 'M',
     color: {
-      dark: '#000000',
+      dark: '#0F172A',
       light: '#FFFFFF',
     },
   });
@@ -68,7 +68,7 @@ function wrapCanvasText(
 }
 
 /**
- * Renders a crisp, printable FoodScan POP QR Card PNG (including product name, QR, and UPC)
+ * Renders a crisp, printable FoodScan QR Card PNG (including product name, QR, and UPC)
  * for downloading or sharing across devices.
  */
 export async function renderProductQrCardBlob(
@@ -85,54 +85,47 @@ export async function renderProductQrCardBlob(
     throw new Error('Canvas rendering unavailable.');
   }
 
-  // Off-white FoodScan POP backdrop
-  ctx.fillStyle = '#FAF7F0';
+  // Clean neutral canvas
+  ctx.fillStyle = '#F8FAFC';
   ctx.fillRect(0, 0, width, height);
 
-  // Neo-brutalist hard shadow + outer card
-  ctx.fillStyle = '#141414';
-  ctx.fillRect(42, 42, width - 72, height - 72);
+  // Outer card with subtle hairline border
   ctx.fillStyle = '#FFFFFF';
-  ctx.fillRect(32, 32, width - 72, height - 72);
-  ctx.strokeStyle = '#141414';
-  ctx.lineWidth = 6;
-  ctx.strokeRect(32, 32, width - 72, height - 72);
+  ctx.fillRect(36, 36, width - 72, height - 72);
+  ctx.strokeStyle = '#CBD5E1';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(36, 36, width - 72, height - 72);
 
-  // Electric yellow header strip
-  ctx.fillStyle = '#FFE600';
-  ctx.fillRect(35, 35, width - 78, 76);
-  ctx.beginPath();
-  ctx.moveTo(32, 111);
-  ctx.lineTo(width - 40, 111);
-  ctx.lineWidth = 5;
-  ctx.stroke();
+  // Forest-teal header bar
+  ctx.fillStyle = '#0F766E';
+  ctx.fillRect(36, 36, width - 72, 78);
 
-  ctx.fillStyle = '#141414';
-  ctx.font = '800 28px system-ui, -apple-system, sans-serif';
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '700 26px system-ui, -apple-system, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText('FOODSCAN POP  ·  PRODUCT QR', width / 2 - 4, 83);
+  ctx.fillText('FoodScan  ·  Product QR Code', width / 2, 85);
 
   // Brand & Product Title
-  ctx.fillStyle = '#6B21A8';
-  ctx.font = '700 22px system-ui, -apple-system, sans-serif';
-  ctx.fillText(product.brand.toUpperCase(), width / 2 - 4, 158);
+  ctx.fillStyle = '#475569';
+  ctx.font = '600 20px system-ui, -apple-system, sans-serif';
+  ctx.fillText(product.brand, width / 2, 158);
 
-  ctx.fillStyle = '#141414';
-  ctx.font = '800 34px system-ui, -apple-system, sans-serif';
+  ctx.fillStyle = '#0F172A';
+  ctx.font = '700 32px system-ui, -apple-system, sans-serif';
   const titleLines = wrapCanvasText(ctx, product.name, width - 140, 2);
   titleLines.forEach((line, idx) => {
-    ctx.fillText(line, width / 2 - 4, 202 + idx * 42);
+    ctx.fillText(line, width / 2, 204 + idx * 40);
   });
 
   // High-contrast QR container
   const qrSize = 480;
-  const qrX = Math.round((width - qrSize) / 2) - 4;
+  const qrX = Math.round((width - qrSize) / 2);
   const qrY = titleLines.length > 1 ? 276 : 254;
 
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(qrX - 12, qrY - 12, qrSize + 24, qrSize + 24);
-  ctx.strokeStyle = '#141414';
-  ctx.lineWidth = 5;
+  ctx.strokeStyle = '#E2E8F0';
+  ctx.lineWidth = 2;
   ctx.strokeRect(qrX - 12, qrY - 12, qrSize + 24, qrSize + 24);
 
   const img = await new Promise<HTMLImageElement>((resolve, reject) => {
@@ -145,23 +138,23 @@ export async function renderProductQrCardBlob(
 
   // Existing UPC Barcode Strip
   const upcBoxY = qrY + qrSize + 36;
-  ctx.fillStyle = '#C7F9E2';
-  ctx.fillRect(116, upcBoxY, width - 240, 64);
-  ctx.strokeStyle = '#141414';
-  ctx.lineWidth = 4;
-  ctx.strokeRect(116, upcBoxY, width - 240, 64);
+  ctx.fillStyle = '#F1F5F9';
+  ctx.fillRect(116, upcBoxY, width - 232, 62);
+  ctx.strokeStyle = '#CBD5E1';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(116, upcBoxY, width - 232, 62);
 
-  ctx.fillStyle = '#141414';
-  ctx.font = '800 28px ui-monospace, SFMono-Regular, Menlo, monospace';
-  ctx.fillText(`UPC  ${product.barcode}`, width / 2 - 4, upcBoxY + 42);
+  ctx.fillStyle = '#0F172A';
+  ctx.font = '700 26px ui-monospace, SFMono-Regular, Menlo, monospace';
+  ctx.fillText(`UPC  ${product.barcode}`, width / 2, upcBoxY + 41);
 
   // Subtle scan prompt footer
-  ctx.fillStyle = '#4B5563';
-  ctx.font = '600 18px system-ui, -apple-system, sans-serif';
+  ctx.fillStyle = '#64748B';
+  ctx.font = '500 18px system-ui, -apple-system, sans-serif';
   ctx.fillText(
-    'Scan with FoodScan POP to open verified nutrition & ingredients',
-    width / 2 - 4,
-    upcBoxY + 104,
+    'Scan with FoodScan to view nutrition, health score, and ingredients',
+    width / 2,
+    upcBoxY + 102,
   );
 
   return new Promise<Blob>((resolve, reject) => {

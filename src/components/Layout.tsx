@@ -167,9 +167,10 @@ export const Layout: React.FC<LayoutProps> = ({children}) => {
         <div className="mx-auto grid h-16 max-w-lg grid-cols-5 items-center px-1">
           {mobileNav.map((item) => {
             const Icon = item.icon;
+            const normalizedPath = (location.pathname.replace(/\/+$/, '') || '/').toLowerCase();
             const isActive =
-              location.pathname === item.to ||
-              (item.to === '/home' && location.pathname === '/');
+              normalizedPath === item.to ||
+              (item.to === '/home' && normalizedPath === '/');
             const isScan = item.to === '/scan';
 
             return (

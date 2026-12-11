@@ -1224,7 +1224,14 @@ Return ONLY a single valid JSON object matching this exact structure (no markdow
     app.use(vite.middlewares);
   } else if (fs.existsSync(distDir)) {
     app.use(express.static(distDir));
-    app.get('*', (_req: Request, res: Response) => {
+    app.use('/api', (_req: Request, res: Response) => {
+      res.status(404).json({error: 'API endpoint not found', code: 'NOT_FOUND'});
+    });
+    app.get('*', (req: Request, res: Response) => {
+      if (/\.[a-zA-Z0-9]+$/.test(req.path)) {
+        res.status(404).send('Not Found');
+        return;
+      }
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

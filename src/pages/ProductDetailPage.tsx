@@ -55,7 +55,14 @@ import {
 
 export const ProductDetailPage: React.FC = () => {
   const {id} = useParams<{id: string}>();
-  const decodedId = id ? decodeURIComponent(id) : '';
+  const decodedId = useMemo(() => {
+    if (!id) return '';
+    try {
+      return decodeURIComponent(id);
+    } catch {
+      return id;
+    }
+  }, [id]);
   const navigate = useNavigate();
   const location = useLocation();
   const navState = location.state as {

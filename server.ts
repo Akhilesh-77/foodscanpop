@@ -11,12 +11,285 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
 const MODEL_NAME = 'gemini-4-hydrogen';
+const OFF_REQUEST_TIMEOUT_MS = 8500;
+const GEMINI_REQUEST_TIMEOUT_MS = 22000;
+
+const OFF_FIELDS = [
+  'code',
+  'product_name',
+  'product_name_en',
+  'brands',
+  'categories_tags_en',
+  'image_front_url',
+  'image_front_small_url',
+  'image_url',
+  'image_nutrition_url',
+  'serving_size',
+  'serving_quantity',
+  'quantity',
+  'nutriments',
+  'ingredients_text_en',
+  'ingredients_text',
+  'allergens_tags',
+  'labels_tags',
+  'nutriscore_grade',
+  'nova_group',
+].join(',');
+
+type ServerLookupErrorCode =
+  | 'API_CONNECTION_ERROR'
+  | 'API_KEY_ERROR'
+  | 'API_RATE_LIMIT'
+  | 'API_QUOTA_EXHAUSTED'
+  | 'PRODUCT_NOT_FOUND'
+  | 'INCOMPLETE_PRODUCT_DATA'
+  | 'GEMINI_ERROR'
+  | 'SEARCH_UNAVAILABLE'
+  | 'INVALID_UPC';
 
 type AiFieldStatus = 'verified' | 'uncertain' | 'missing';
 
 interface AiReferenceSource {
   title: string;
   url: string;
+}
+
+function sanitizeDiagnosticText(raw: unknown, maxLen = 280): string {
+  const str = typeof raw === 'string' ? raw : raw instanceof Error ? raw.message : String(raw ?? '');
+  return str
+    .replace(/AIza[0-9A-Za-z_-]{10,}/g, '[REDACTED_KEY]')
+    .replace(/(?:api[_-]?key|key|token|secret)\s*[:=]\s*[^\s"'&,;}]+/gi, '[REDACTED]')
+    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [REDACTED]')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function expandUpcEToUpcAServer(upce: string): string | null {
+  if (!/^[01]\d{7}$/.test(upce)) return null;
+  const [ns, d1, d2, d3, d4, d5, d6, check] = upce.split('');
+  let body: string;
+  if (d6 === '0' || d6 === '1' || d6 === '2') body = `${d1}${d2}${d6}0000${d3}${d4}${d5}`;
+  else if (d6 === '3') body = `${d1}${d2}${d3}00000${d4}${d5}`;
+  else if (d6 === '4') body = `${d1}${d2}${d3}${d4}00000${d5}`;
+  else body = `${d1}${d2}${d3}${d4}${d5}0000${d6}`;
+  return `${ns}${body}${check}`;
+}
+
+function buildBarcodeVariants(cleaned: string): string[] {
+  const variants = new Set<string>([cleaned]);
+  if (cleaned.length === 12) variants.add(`0${cleaned}`);
+  if (cleaned.length === 13 && cleaned.startsWith('0')) variants.add(cleaned.slice(1));
+  if (cleaned.length === 14 && cleaned.startsWith('0')) {
+    variants.add(cleaned.slice(1));
+    if (cleaned.startsWith('00')) variants.add(cleaned.slice(2));
+  }
+  if (cleaned.length === 8) {
+    const expanded = expandUpcEToUpcAServer(cleaned);
+    if (expanded) {
+      variants.add(expanded);
+      variants.add(`0${expanded}`);
+    }
+  }
+  return Array.from(variants);
+}
+
+function isUsableOffProduct(product: Record<string, unknown> | null | undefined): boolean {
+  if (!product || typeof product !== 'object') return false;
+  const name = String(product.product_name_en || product.product_name || '').trim();
+  const brands = Array.isArray(product.brands)
+    ? String(product.brands[0] || '').trim()
+    : String(product.brands || '').trim();
+  const ingredients = String(product.ingredients_text_en || product.ingredients_text || '').trim();
+  const nutr =
+    product.nutriments && typeof product.nutriments === 'object'
+      ? (product.nutriments as Record<string, unknown>)
+      : {};
+  const hasCoreNutrient = [
+    'energy-kcal_100g',
+    'energy_100g',
+    'sugars_100g',
+    'salt_100g',
+    'sodium_100g',
+    'fat_100g',
+    'proteins_100g',
+    'fiber_100g',
+  ].some((k) => nutr[k] !== undefined && nutr[k] !== null && nutr[k] !== '');
+
+  return Boolean(name || (brands && (hasCoreNutrient || ingredients)));
+}
+
+interface ClassifiedGeminiError {
+  httpStatus: number;
+  upstreamStatus: number | null;
+  errorCode: ServerLookupErrorCode;
+  message: string;
+  retryable: boolean;
+  searchGroundingError: boolean;
+}
+
+function classifyGeminiError(err: unknown, usedSearchGrounding: boolean): ClassifiedGeminiError {
+  const errObj = err && typeof err === 'object' ? (err as Record<string, unknown>) : {};
+  let statusNum: number | null =
+    typeof errObj.status === 'number'
+      ? errObj.status
+      : typeof errObj.statusCode === 'number'
+        ? errObj.statusCode
+        : null;
+
+  let rawMessage =
+    err instanceof Error ? err.message : typeof errObj.message === 'string' ? errObj.message : String(err ?? '');
+  let rpcStatus = typeof errObj.code === 'string' ? errObj.code : '';
+
+  // Many @google/genai errors wrap a JSON payload inside err.message
+  const firstBrace = rawMessage.indexOf('{');
+  const lastBrace = rawMessage.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    try {
+      const parsed = JSON.parse(rawMessage.slice(firstBrace, lastBrace + 1)) as {
+        error?: {code?: number; status?: string; message?: string};
+      };
+      if (parsed?.error) {
+        if (typeof parsed.error.code === 'number') statusNum = parsed.error.code;
+        if (typeof parsed.error.status === 'string') rpcStatus = parsed.error.status;
+        if (typeof parsed.error.message === 'string') rawMessage = parsed.error.message;
+      }
+    } catch {
+      // keep rawMessage
+    }
+  }
+
+  const lower = `${rpcStatus} ${rawMessage}`.toLowerCase();
+  const safeMsg = sanitizeDiagnosticText(rawMessage, 240);
+
+  // Timeout / network connectivity errors
+  if (
+    errObj.name === 'AbortError' ||
+    lower.includes('timeout') ||
+    lower.includes('timed out') ||
+    lower.includes('econnrefused') ||
+    lower.includes('enotfound') ||
+    lower.includes('econnreset') ||
+    lower.includes('fetch failed') ||
+    lower.includes('network')
+  ) {
+    return {
+      httpStatus: 504,
+      upstreamStatus: statusNum,
+      errorCode: 'API_CONNECTION_ERROR',
+      message: safeMsg || 'Could not reach the Gemini API before the request timed out.',
+      retryable: true,
+      searchGroundingError: false,
+    };
+  }
+
+  // API key / authentication / permission errors
+  if (
+    statusNum === 401 ||
+    statusNum === 403 ||
+    lower.includes('api_key_invalid') ||
+    lower.includes('api key not valid') ||
+    lower.includes('invalid api key') ||
+    lower.includes('permission_denied') ||
+    lower.includes('unauthenticated')
+  ) {
+    return {
+      httpStatus: statusNum === 401 ? 401 : 403,
+      upstreamStatus: statusNum,
+      errorCode: 'API_KEY_ERROR',
+      message:
+        safeMsg ||
+        'Gemini API authentication failed. Verify the configured server API key permissions.',
+      retryable: false,
+      searchGroundingError: false,
+    };
+  }
+
+  // Quota exhaustion vs rate limiting (429 / RESOURCE_EXHAUSTED)
+  if (statusNum === 429 || lower.includes('resource_exhausted') || lower.includes('quota') || lower.includes('rate limit')) {
+    const isQuota =
+      lower.includes('exceeded your current quota') ||
+      lower.includes('billing') ||
+      lower.includes('quota') ||
+      lower.includes('resource_exhausted');
+    const isRateLimit =
+      lower.includes('rate limit') ||
+      lower.includes('too many requests') ||
+      lower.includes('requests per minute') ||
+      lower.includes('rpm');
+
+    if (isQuota && !isRateLimit) {
+      return {
+        httpStatus: 429,
+        upstreamStatus: statusNum ?? 429,
+        errorCode: 'API_QUOTA_EXHAUSTED',
+        message: usedSearchGrounding
+          ? `Gemini API quota exhausted (HTTP 429 RESOURCE_EXHAUSTED) while running Google Search grounding: ${safeMsg}`
+          : `Gemini API quota exhausted (HTTP 429 RESOURCE_EXHAUSTED): ${safeMsg}`,
+        retryable: false,
+        searchGroundingError: usedSearchGrounding,
+      };
+    }
+
+    return {
+      httpStatus: 429,
+      upstreamStatus: statusNum ?? 429,
+      errorCode: 'API_RATE_LIMIT',
+      message: safeMsg || 'Gemini API rate limit exceeded. Please wait briefly and retry.',
+      retryable: true,
+      searchGroundingError: false,
+    };
+  }
+
+  // Google Search grounding specifically unsupported or unavailable
+  if (
+    usedSearchGrounding &&
+    (lower.includes('google_search') ||
+      lower.includes('googlesearch') ||
+      lower.includes('grounding') ||
+      lower.includes('search tool') ||
+      lower.includes('failed_precondition'))
+  ) {
+    return {
+      httpStatus: 503,
+      upstreamStatus: statusNum,
+      errorCode: 'SEARCH_UNAVAILABLE',
+      message: safeMsg || 'Gemini online search grounding is currently unavailable.',
+      retryable: false,
+      searchGroundingError: true,
+    };
+  }
+
+  // Transient server overload / 5xx
+  const isTransient = statusNum !== null && statusNum >= 500;
+  return {
+    httpStatus: statusNum && statusNum >= 400 && statusNum < 600 ? statusNum : 502,
+    upstreamStatus: statusNum,
+    errorCode: 'GEMINI_ERROR',
+    message: safeMsg || 'Gemini backend request failed.',
+    retryable: isTransient,
+    searchGroundingError: false,
+  };
+}
+
+async function runWithTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      const err = new Error(`${label} timed out after ${timeoutMs}ms`);
+      err.name = 'AbortError';
+      reject(err);
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([promise, timeoutPromise]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 interface ValidatedAiLookupPayload {
@@ -215,12 +488,220 @@ async function startServer() {
     });
   });
 
+  // Step 2: Reliable Server-Side External Product API Proxy (Open Food Facts v2)
+  // Avoids browser CORS / User-Agent restrictions and provides exact HTTP status + retry diagnostics
+  app.get('/api/external-product/:barcode', async (req: Request, res: Response) => {
+    const startedAt = Date.now();
+    const rawParam = String(req.params.barcode || '').replace(/[\s-]+/g, '').trim();
+    if (!/^\d{8,14}$/.test(rawParam)) {
+      res.status(400).json({
+        found: false,
+        barcode: rawParam,
+        httpStatus: 400,
+        errorCode: 'INVALID_UPC' as ServerLookupErrorCode,
+        message: 'Barcode must be an 8, 12, 13, or 14-digit numeric UPC/EAN/GTIN.',
+        variantsTried: [],
+        attempts: 0,
+        durationMs: Date.now() - startedAt,
+        endpoint: 'Open Food Facts API v2',
+      });
+      return;
+    }
+
+    const variants = buildBarcodeVariants(rawParam);
+    const variantsTried: string[] = [];
+    let totalAttempts = 0;
+    let lastHttpStatus: number | null = null;
+    let lastErrorCode: ServerLookupErrorCode = 'PRODUCT_NOT_FOUND';
+    let lastMessage = `No matching product found in Open Food Facts for UPC ${rawParam}.`;
+    let sawConnectionError = false;
+    let sawRateLimit = false;
+    let matchedHollowStub = false;
+
+    console.info(`[FoodScan Server][OFF] Looking up UPC=${rawParam} variants=${variants.join(',')}`);
+
+    for (const candidate of variants) {
+      variantsTried.push(candidate);
+      const url = `https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(candidate)}.json?fields=${OFF_FIELDS}`;
+      const maxAttempts = 2;
+
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        totalAttempts += 1;
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), OFF_REQUEST_TIMEOUT_MS);
+
+        try {
+          const upstream = await fetch(url, {
+            method: 'GET',
+            headers: {
+              Accept: 'application/json',
+              'User-Agent': 'FoodScan/1.0 (Smart Food Health Analyzer)',
+            },
+            signal: controller.signal,
+          });
+          clearTimeout(timer);
+          lastHttpStatus = upstream.status;
+
+          if (upstream.status === 404) {
+            console.info(
+              `[FoodScan Server][OFF] UPC=${candidate} attempt=${attempt} -> HTTP 404 (not found)`,
+            );
+            break; // 404 is definitive for this variant; move to next variant
+          }
+
+          if (upstream.status === 429) {
+            sawRateLimit = true;
+            lastErrorCode = 'API_RATE_LIMIT';
+            lastMessage = 'Open Food Facts API rate limit exceeded (HTTP 429).';
+            console.warn(
+              `[FoodScan Server][OFF] UPC=${candidate} attempt=${attempt} -> HTTP 429 rate limited`,
+            );
+            if (attempt < maxAttempts) {
+              await sleep(600 * attempt);
+              continue;
+            }
+            break;
+          }
+
+          if (upstream.status >= 500) {
+            sawConnectionError = true;
+            lastErrorCode = 'API_CONNECTION_ERROR';
+            lastMessage = `Open Food Facts API returned server error HTTP ${upstream.status}.`;
+            console.warn(
+              `[FoodScan Server][OFF] UPC=${candidate} attempt=${attempt} -> HTTP ${upstream.status}`,
+            );
+            if (attempt < maxAttempts) {
+              await sleep(500 * attempt);
+              continue;
+            }
+            break;
+          }
+
+          if (!upstream.ok) {
+            sawConnectionError = true;
+            lastErrorCode = 'API_CONNECTION_ERROR';
+            lastMessage = `Open Food Facts API returned unexpected HTTP ${upstream.status}.`;
+            break;
+          }
+
+          const data = (await upstream.json()) as {
+            status?: number;
+            status_verbose?: string;
+            product?: Record<string, unknown>;
+          };
+
+          if (data.status === 1 && data.product) {
+            if (isUsableOffProduct(data.product)) {
+              const durationMs = Date.now() - startedAt;
+              console.info(
+                `[FoodScan Server][OFF] UPC=${candidate} -> HTTP 200 FOUND (${durationMs}ms, attempts=${totalAttempts})`,
+              );
+              res.json({
+                found: true,
+                barcode: rawParam,
+                matchedVariant: candidate,
+                httpStatus: 200,
+                statusVerbose: data.status_verbose || 'product found',
+                product: data.product,
+                variantsTried,
+                attempts: totalAttempts,
+                durationMs,
+                endpoint: `world.openfoodfacts.org/api/v2/product/${candidate}.json`,
+              });
+              return;
+            }
+
+            matchedHollowStub = true;
+            console.warn(
+              `[FoodScan Server][OFF] UPC=${candidate} -> HTTP 200 but record has no usable product name/nutrition`,
+            );
+            break;
+          }
+
+          console.info(
+            `[FoodScan Server][OFF] UPC=${candidate} -> HTTP 200 status=${String(data.status)} (${data.status_verbose || 'product not found'})`,
+          );
+          break;
+        } catch (err) {
+          clearTimeout(timer);
+          sawConnectionError = true;
+          const isTimeout = err instanceof Error && err.name === 'AbortError';
+          lastHttpStatus = isTimeout ? 504 : 0;
+          lastErrorCode = 'API_CONNECTION_ERROR';
+          lastMessage = isTimeout
+            ? `Open Food Facts API timed out after ${OFF_REQUEST_TIMEOUT_MS}ms.`
+            : `Could not reach Open Food Facts API: ${sanitizeDiagnosticText(err, 140)}`;
+          console.warn(
+            `[FoodScan Server][OFF] UPC=${candidate} attempt=${attempt} error: ${lastMessage}`,
+          );
+          if (attempt < maxAttempts) {
+            await sleep(450 * attempt);
+            continue;
+          }
+        }
+      }
+    }
+
+    const durationMs = Date.now() - startedAt;
+    if (sawRateLimit) {
+      res.status(429).json({
+        found: false,
+        barcode: rawParam,
+        httpStatus: 429,
+        errorCode: 'API_RATE_LIMIT' as ServerLookupErrorCode,
+        message: lastMessage,
+        variantsTried,
+        attempts: totalAttempts,
+        durationMs,
+        endpoint: 'world.openfoodfacts.org/api/v2/product',
+      });
+      return;
+    }
+
+    if (sawConnectionError) {
+      res.status(lastHttpStatus === 504 ? 504 : 502).json({
+        found: false,
+        barcode: rawParam,
+        httpStatus: lastHttpStatus ?? 502,
+        errorCode: 'API_CONNECTION_ERROR' as ServerLookupErrorCode,
+        message: lastMessage,
+        variantsTried,
+        attempts: totalAttempts,
+        durationMs,
+        endpoint: 'world.openfoodfacts.org/api/v2/product',
+      });
+      return;
+    }
+
+    res.json({
+      found: false,
+      barcode: rawParam,
+      httpStatus: lastHttpStatus ?? 404,
+      errorCode: 'PRODUCT_NOT_FOUND' as ServerLookupErrorCode,
+      message: matchedHollowStub
+        ? `Open Food Facts returned an empty placeholder entry without usable product details for UPC ${rawParam}.`
+        : `Open Food Facts responded successfully (HTTP ${lastHttpStatus ?? 404}) but has no product matching UPC ${rawParam}.`,
+      variantsTried,
+      attempts: totalAttempts,
+      durationMs,
+      endpoint: 'world.openfoodfacts.org/api/v2/product',
+    });
+  });
+
   // Step 3: Server-Side AI-Assisted Online Product Lookup via Gemini + Google Search Grounding
   app.post('/api/ai-product-lookup', async (req: Request, res: Response) => {
+    const startedAt = Date.now();
     const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
     if (isRateLimited(clientIp)) {
       res.status(429).json({
-        error: 'Too many lookup requests. Please wait a minute and try again.',
+        found: false,
+        errorCode: 'API_RATE_LIMIT' as ServerLookupErrorCode,
+        code: 'API_RATE_LIMIT',
+        httpStatus: 429,
+        error: 'Too many lookup requests from this session. Please wait a minute and try again.',
+        model: MODEL_NAME,
+        searchGroundingUsed: true,
+        durationMs: Date.now() - startedAt,
       });
       return;
     }
@@ -238,23 +719,43 @@ async function startServer() {
 
     if (!validBarcode && !validQuery) {
       res.status(400).json({
+        found: false,
+        errorCode: 'INVALID_UPC' as ServerLookupErrorCode,
+        code: 'INVALID_UPC',
+        httpStatus: 400,
         error: 'Provide a valid 8–14 digit barcode (UPC/EAN) or a product search query.',
+        model: MODEL_NAME,
+        searchGroundingUsed: false,
+        durationMs: Date.now() - startedAt,
       });
       return;
     }
 
     const cacheKey = `${validBarcode || 'no-upc'}::${validQuery.toLowerCase()}::${existingPartial?.name || ''}`;
     const cached = AI_CACHE.get(cacheKey);
-    if (cached && Date.now() - cached.timestamp < AI_CACHE_TTL_MS) {
-      res.json(cached.data);
+    if (cached && cached.data.found && Date.now() - cached.timestamp < AI_CACHE_TTL_MS) {
+      console.info(`[FoodScan Server][Gemini] Cache hit for UPC=${validBarcode || 'query'}`);
+      res.json({
+        ...cached.data,
+        httpStatus: 200,
+        searchGroundingUsed: true,
+        durationMs: Date.now() - startedAt,
+      });
       return;
     }
 
     const ai = createGeminiClient();
     if (!ai) {
+      console.error('[FoodScan Server][Gemini] GEMINI_API_KEY is missing or unconfigured.');
       res.status(503).json({
-        code: 'AI_NOT_CONFIGURED',
-        error: 'AI-assisted online lookup is not configured on this server.',
+        found: false,
+        errorCode: 'API_KEY_ERROR' as ServerLookupErrorCode,
+        code: 'API_KEY_ERROR',
+        httpStatus: 503,
+        error: 'Gemini backend API key is not configured on this server.',
+        model: MODEL_NAME,
+        searchGroundingUsed: false,
+        durationMs: Date.now() - startedAt,
       });
       return;
     }
@@ -327,17 +828,73 @@ Return ONLY a single valid JSON object matching this exact structure (no markdow
   "notes": string
 }`;
 
-    try {
-      const response = await ai.models.generateContent({
-        model: MODEL_NAME,
-        contents: prompt,
-        config: {
-          systemInstruction:
-            'You are a careful food nutrition data verification assistant. Use Google Search grounding to retrieve real packaged food label information. Never hallucinate barcodes, nutrition numbers, ingredients, or image URLs. Always return valid JSON only.',
-          tools: [{googleSearch: {}}],
-        },
-      });
+    let attempts = 0;
+    const maxAttempts = 2;
+    let lastClassified: ClassifiedGeminiError | null = null;
+    let response: Awaited<ReturnType<typeof ai.models.generateContent>> | null = null;
 
+    console.info(
+      `[FoodScan Server][Gemini] Starting grounded lookup model=${MODEL_NAME} upc=${validBarcode || 'none'} query=${validQuery ? 'yes' : 'no'}`,
+    );
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      attempts = attempt;
+      try {
+        response = await runWithTimeout(
+          ai.models.generateContent({
+            model: MODEL_NAME,
+            contents: prompt,
+            config: {
+              systemInstruction:
+                'You are a careful food nutrition data verification assistant. Use Google Search grounding to retrieve real packaged food label information. Never hallucinate barcodes, nutrition numbers, ingredients, or image URLs. Always return valid JSON only.',
+              tools: [{googleSearch: {}}],
+            },
+          }),
+          GEMINI_REQUEST_TIMEOUT_MS,
+          'Gemini grounded product lookup',
+        );
+        lastClassified = null;
+        break;
+      } catch (err) {
+        const classified = classifyGeminiError(err, true);
+        lastClassified = classified;
+        console.warn(
+          `[FoodScan Server][Gemini] Attempt ${attempt}/${maxAttempts} failed: code=${classified.errorCode} http=${classified.httpStatus} upstream=${String(classified.upstreamStatus)} msg=${classified.message}`,
+        );
+        if (classified.retryable && attempt < maxAttempts) {
+          await sleep(750 * attempt);
+          continue;
+        }
+        break;
+      }
+    }
+
+    if (!response || lastClassified) {
+      const failure = lastClassified ?? {
+        httpStatus: 502,
+        upstreamStatus: null,
+        errorCode: 'GEMINI_ERROR' as ServerLookupErrorCode,
+        message: 'Gemini request failed without returning a response.',
+        retryable: false,
+        searchGroundingError: false,
+      };
+      res.status(failure.httpStatus).json({
+        found: false,
+        errorCode: failure.errorCode,
+        code: failure.errorCode,
+        httpStatus: failure.httpStatus,
+        upstreamStatus: failure.upstreamStatus,
+        error: failure.message,
+        searchGroundingUsed: true,
+        searchGroundingError: failure.searchGroundingError,
+        model: MODEL_NAME,
+        attempts,
+        durationMs: Date.now() - startedAt,
+      });
+      return;
+    }
+
+    try {
       const rawText = response.text ?? '';
       const parsed = extractJsonObject(rawText);
 
@@ -359,9 +916,42 @@ Return ONLY a single valid JSON object matching this exact structure (no markdow
         if (sources.length >= 6) break;
       }
 
-      if (!parsed || parsed.found !== true) {
-        const notFoundPayload: ValidatedAiLookupPayload = {
+      if (!parsed) {
+        console.warn(
+          `[FoodScan Server][Gemini] Unparseable response for UPC=${validBarcode || validQuery} (sources=${sources.length})`,
+        );
+        res.status(502).json({
           found: false,
+          errorCode: 'GEMINI_ERROR' as ServerLookupErrorCode,
+          code: 'GEMINI_ERROR',
+          httpStatus: 502,
+          error: 'Gemini returned an unstructured response that could not be safely validated.',
+          sources,
+          model: MODEL_NAME,
+          searchGroundingUsed: true,
+          attempts,
+          durationMs: Date.now() - startedAt,
+        });
+        return;
+      }
+
+      if (parsed.found !== true) {
+        console.info(
+          `[FoodScan Server][Gemini] Grounded search completed: PRODUCT_NOT_FOUND for UPC=${validBarcode || validQuery} (${Date.now() - startedAt}ms)`,
+        );
+        const notFoundPayload: ValidatedAiLookupPayload & {
+          errorCode: ServerLookupErrorCode;
+          httpStatus: number;
+          searchGroundingUsed: boolean;
+          attempts: number;
+          durationMs: number;
+        } = {
+          found: false,
+          errorCode: 'PRODUCT_NOT_FOUND',
+          httpStatus: 200,
+          searchGroundingUsed: true,
+          attempts,
+          durationMs: Date.now() - startedAt,
           confidence: 'low',
           barcode: validBarcode,
           name: null,
@@ -395,12 +985,11 @@ Return ONLY a single valid JSON object matching this exact structure (no markdow
           fieldStatus: {},
           notes:
             typeof parsed?.notes === 'string' && parsed.notes.trim()
-              ? parsed.notes.trim().slice(0, 260)
-              : 'No reliable matching product listing was confirmed online.',
+              ? sanitizeDiagnosticText(parsed.notes, 260)
+              : 'Gemini online search completed, but no verified matching product listing was found for this UPC.',
           model: MODEL_NAME,
           retrievedAt: new Date().toISOString(),
         };
-        AI_CACHE.set(cacheKey, {timestamp: Date.now(), data: notFoundPayload});
         res.json(notFoundPayload);
         return;
       }
@@ -417,6 +1006,11 @@ Return ONLY a single valid JSON object matching this exact structure (no markdow
       if (!nameStr) {
         res.json({
           found: false,
+          errorCode: 'PRODUCT_NOT_FOUND' as ServerLookupErrorCode,
+          httpStatus: 200,
+          searchGroundingUsed: true,
+          attempts,
+          durationMs: Date.now() - startedAt,
           confidence: 'low',
           barcode: validBarcode,
           name: null,
@@ -563,20 +1157,50 @@ Return ONLY a single valid JSON object matching this exact structure (no markdow
         fieldStatus,
         notes:
           typeof parsed.notes === 'string' && parsed.notes.trim()
-            ? parsed.notes.trim().slice(0, 280)
+            ? sanitizeDiagnosticText(parsed.notes, 280)
             : 'Retrieved via AI-assisted online search grounding. Verify against the physical package label.',
         model: MODEL_NAME,
         retrievedAt: new Date().toISOString(),
       };
 
+      const missingFields: string[] = [];
+      if (per100.calories === null) missingFields.push('calories');
+      if (per100.sugar === null) missingFields.push('sugar');
+      if (per100.salt === null) missingFields.push('salt');
+      if (per100.fat === null) missingFields.push('fat');
+      if (per100.protein === null) missingFields.push('protein');
+      if (!ingredientsText) missingFields.push('ingredients');
+      if (!safeImageUrl) missingFields.push('image');
+
       AI_CACHE.set(cacheKey, {timestamp: Date.now(), data: payload});
-      res.json(payload);
+      console.info(
+        `[FoodScan Server][Gemini] Grounded lookup FOUND "${nameStr}" (${Date.now() - startedAt}ms, sources=${sources.length}, missing=${missingFields.length})`,
+      );
+      res.json({
+        ...payload,
+        httpStatus: 200,
+        searchGroundingUsed: true,
+        attempts,
+        durationMs: Date.now() - startedAt,
+        incomplete: missingFields.length > 0,
+        missingFields,
+      });
     } catch (err) {
-      const message =
-        err instanceof Error ? err.message : 'AI-assisted online lookup request failed.';
-      res.status(502).json({
-        code: 'AI_LOOKUP_FAILED',
-        error: message,
+      const classified = classifyGeminiError(err, true);
+      console.error(
+        `[FoodScan Server][Gemini] Post-processing error: ${classified.errorCode} - ${classified.message}`,
+      );
+      res.status(classified.httpStatus).json({
+        found: false,
+        errorCode: classified.errorCode,
+        code: classified.errorCode,
+        httpStatus: classified.httpStatus,
+        upstreamStatus: classified.upstreamStatus,
+        error: classified.message,
+        model: MODEL_NAME,
+        searchGroundingUsed: true,
+        attempts,
+        durationMs: Date.now() - startedAt,
       });
     }
   });

@@ -33,10 +33,14 @@ import {
   validateBarcodeFormat,
 } from '../utils/barcode';
 import {buildProductQrUrl} from '../utils/productQr';
-import {CatalogProductRecord, ScanRecord} from '../types';
+import {CatalogProductRecord, LookupDiagnostics, LookupErrorCode, ScanRecord} from '../types';
 import {ProductVisual} from '../components/ProductVisual';
 import {HealthScoreInline} from '../components/HealthScoreCard';
 import {ManualProductModal} from '../components/ManualProductModal';
+import {
+  getErrorCodeBadgeTone,
+  LookupDiagnosticsPanel,
+} from '../components/LookupDiagnosticsPanel';
 
 type ScanTab = 'camera' | 'manual' | 'search';
 
@@ -93,9 +97,11 @@ export const ScannerPage: React.FC = () => {
   const [lookupStep, setLookupStep] = useState<LookupProgressStep>('local');
   const [notFoundState, setNotFoundState] = useState<{
     barcode: string;
-    reason: 'not_found' | 'offline_miss' | 'network_error' | 'unsupported_qr';
-    aiAttempted?: boolean;
-    aiUnavailable?: boolean;
+    reason: 'lookup_error' | 'unsupported_qr';
+    errorCode?: LookupErrorCode;
+    userTitle?: string;
+    userMessage?: string;
+    diagnostics?: LookupDiagnostics;
   } | null>(null);
   const [showManualAdd, setShowManualAdd] = useState(false);
 
@@ -104,7 +110,12 @@ export const ScannerPage: React.FC = () => {
   const [searchingLive, setSearchingLive] = useState(false);
   const [liveSearchedOnce, setLiveSearchedOnce] = useState(false);
   const [aiSearchBusy, setAiSearchBusy] = useState(false);
-  const [aiSearchFeedback, setAiSearchFeedback] = useState<string | null>(null);
+  const [aiSearchFeedback, setAiSearchFeedback] = useState<{
+    errorCode?: LookupErrorCode;
+    httpStatus?: number;
+    message: string;
+    detail?: string;
+  } | null>(null);
 
   useEffect(() => {
     if (incomingQuery) {
@@ -136,22 +147,30 @@ export const ScannerPage: React.FC = () => {
   const performRealLookup = useCallback(
     async (rawCodeOrQr: string, method: ScanRecord['method']) => {
       const extracted = extractBarcodeFromScan(rawCodeOrQr);
-      if (!extracted) {
+      const isDirectTypedInput =
+        method === 'manual-upc' || method === 'directory' || method === 'search';
+
+      if (!extracted && !isDirectTypedInput) {
         await stopCamera();
         scanLockRef.current = false;
         setNotFoundState({
           barcode: rawCodeOrQr.trim().slice(0, 80),
           reason: 'unsupported_qr',
+          errorCode: 'INVALID_UPC',
+          userTitle: t.unsupportedQrTitle,
+          userMessage: t.unsupportedQrDesc,
         });
         return;
       }
 
+      const targetCode = extracted ? extracted.barcode : rawCodeOrQr.trim();
+
       await stopCamera();
       setNotFoundState(null);
       setLookupStep('local');
-      setLookupBusy(extracted.barcode);
+      setLookupBusy(targetCode);
 
-      const result = await lookupProductByBarcode(extracted.barcode, cachedProducts, {
+      const result = await lookupProductByBarcode(targetCode, cachedProducts, {
         onStep: (step) => setLookupStep(step),
       });
       setLookupBusy(null);
@@ -160,26 +179,27 @@ export const ScannerPage: React.FC = () => {
       if (result.status === 'found') {
         cacheProduct(result.product);
         const resolvedMethod: ScanRecord['method'] =
-          extracted.sourceType === 'barcode' ? method : 'qr';
+          !extracted || extracted.sourceType === 'barcode' ? method : 'qr';
         addScanRecord(result.product, resolvedMethod);
-        navigate(`/product/${encodeURIComponent(result.product.barcode)}`);
+        navigate(`/product/${encodeURIComponent(result.product.barcode)}`, {
+          state: {
+            lookupDiagnostics: result.diagnostics,
+            resolvedOrigin: result.origin,
+          },
+        });
         return;
       }
 
-      if (result.status === 'offline_miss') {
-        setNotFoundState({barcode: result.barcode, reason: 'offline_miss'});
-      } else if (result.status === 'network_error') {
-        setNotFoundState({barcode: result.barcode, reason: 'network_error'});
-      } else {
-        setNotFoundState({
-          barcode: result.barcode,
-          reason: 'not_found',
-          aiAttempted: result.aiAttempted,
-          aiUnavailable: result.aiUnavailable,
-        });
-      }
+      setNotFoundState({
+        barcode: result.barcode,
+        reason: 'lookup_error',
+        errorCode: result.errorCode,
+        userTitle: result.userTitle,
+        userMessage: result.userMessage,
+        diagnostics: result.diagnostics,
+      });
     },
-    [addScanRecord, cacheProduct, cachedProducts, navigate, stopCamera],
+    [addScanRecord, cacheProduct, cachedProducts, navigate, stopCamera, t.unsupportedQrDesc, t.unsupportedQrTitle],
   );
 
   const handledIncomingRef = useRef<string | null>(null);
@@ -354,9 +374,12 @@ export const ScannerPage: React.FC = () => {
       navigate(`/product/${encodeURIComponent(res.product.barcode)}`);
       return;
     }
-    setAiSearchFeedback(
-      res.status === 'unavailable' ? t.aiUnavailableNote : t.aiNotFoundNote,
-    );
+    setAiSearchFeedback({
+      errorCode: res.errorCode,
+      httpStatus: res.httpStatus,
+      message: res.userMessage || t.aiNotFoundNote,
+      detail: res.detail,
+    });
   };
 
   const openSearchResult = (product: CatalogProductRecord) => {
@@ -383,17 +406,7 @@ export const ScannerPage: React.FC = () => {
           : t.lookupStepLocal;
 
   const notFoundDesc = notFoundState
-    ? notFoundState.reason === 'unsupported_qr'
-      ? t.unsupportedQrDesc
-      : notFoundState.reason === 'offline_miss'
-        ? t.offlineMissDesc
-        : notFoundState.reason === 'network_error'
-          ? t.networkErrorDesc
-          : notFoundState.aiUnavailable
-            ? t.aiUnavailableNote
-            : notFoundState.aiAttempted
-              ? t.aiNotFoundNote
-              : t.notFoundDesc
+    ? notFoundState.userMessage || t.notFoundDesc
     : '';
 
   return (
@@ -487,28 +500,35 @@ export const ScannerPage: React.FC = () => {
         </div>
       )}
 
-      {/* Product Not Found / Error Panel */}
+      {/* Product Lookup Error & Technical Diagnostics Panel */}
       {notFoundState && (
         <section
           role="alert"
           className="rounded-2xl border border-rose-200 bg-rose-50/90 p-5 text-rose-950 dark:border-rose-800/70 dark:bg-rose-950/35 dark:text-rose-100"
         >
           <div className="flex items-start gap-3">
-            {notFoundState.reason === 'offline_miss' ? (
+            {notFoundState.errorCode === 'API_CONNECTION_ERROR' ? (
               <WifiOff className="mt-0.5 h-5 w-5 shrink-0 text-rose-700 dark:text-rose-300" />
             ) : (
               <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-700 dark:text-rose-300" />
             )}
-            <div>
-              <h2 className="font-display text-lg font-bold">
-                {notFoundState.reason === 'unsupported_qr'
-                  ? t.unsupportedQrTitle
-                  : notFoundState.reason === 'offline_miss'
-                    ? t.offlineMissTitle
-                    : t.notFoundTitle}
-              </h2>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-display text-lg font-bold">
+                  {notFoundState.userTitle || t.notFoundTitle}
+                </h2>
+                {notFoundState.errorCode && (
+                  <span
+                    className={`rounded-md border px-2 py-0.5 font-mono-num text-[11px] font-bold ${getErrorCodeBadgeTone(
+                      notFoundState.errorCode,
+                    )}`}
+                  >
+                    {notFoundState.errorCode}
+                  </span>
+                )}
+              </div>
               <p className="mt-1 font-mono-num text-xs font-semibold">
-                {formatMsg(t.scannedValueLabel, {value: notFoundState.barcode})}
+                {formatMsg(t.scannedValueLabel, {value: notFoundState.barcode || '—'})}
               </p>
               <p className="mt-1.5 max-w-2xl text-xs leading-relaxed opacity-90">
                 {notFoundDesc}
@@ -517,16 +537,28 @@ export const ScannerPage: React.FC = () => {
           </div>
 
           <div className="mt-4 flex flex-wrap items-center gap-2.5">
-            {notFoundState.reason !== 'unsupported_qr' && (
-              <button
-                type="button"
-                onClick={() => setShowManualAdd(true)}
-                className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-teal-700 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-teal-800 dark:bg-teal-600 cursor-pointer"
-              >
-                <PlusCircle className="h-4 w-4" />
-                <span>{t.addMissingProductBtn}</span>
-              </button>
-            )}
+            {notFoundState.errorCode !== 'INVALID_UPC' &&
+              notFoundState.reason !== 'unsupported_qr' && (
+                <button
+                  type="button"
+                  onClick={() => void performRealLookup(notFoundState.barcode, 'manual-upc')}
+                  className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 cursor-pointer"
+                >
+                  <ScanBarcode className="h-4 w-4" />
+                  <span>Retry Lookup</span>
+                </button>
+              )}
+            {notFoundState.errorCode !== 'INVALID_UPC' &&
+              notFoundState.reason !== 'unsupported_qr' && (
+                <button
+                  type="button"
+                  onClick={() => setShowManualAdd(true)}
+                  className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-teal-700 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-teal-800 dark:bg-teal-600 cursor-pointer"
+                >
+                  <PlusCircle className="h-4 w-4" />
+                  <span>{t.addMissingProductBtn}</span>
+                </button>
+              )}
             <button
               type="button"
               onClick={() => {
@@ -538,6 +570,10 @@ export const ScannerPage: React.FC = () => {
               {t.tryAnotherCode}
             </button>
           </div>
+
+          {notFoundState.diagnostics && (
+            <LookupDiagnosticsPanel diagnostics={notFoundState.diagnostics} />
+          )}
         </section>
       )}
 
@@ -766,11 +802,18 @@ export const ScannerPage: React.FC = () => {
                         })}
                       </span>
                     </span>
-                  ) : validation.isValidRetail ? (
+                  ) : validation.isValidRetail && validation.hasValidCheckDigit ? (
                     <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400">
                       <CheckCircle2 className="h-4 w-4" />
                       <span>
                         {formatMsg(t.validBarcodeLabel, {format: validation.format})}
+                      </span>
+                    </span>
+                  ) : validation.isValidRetail && !validation.hasValidCheckDigit ? (
+                    <span className="inline-flex items-center gap-1.5 text-amber-700 dark:text-amber-400">
+                      <AlertCircle className="h-4 w-4" />
+                      <span>
+                        {validation.format} length detected, but GS1 check digit does not match (INVALID_UPC).
                       </span>
                     </span>
                   ) : (
@@ -912,9 +955,30 @@ export const ScannerPage: React.FC = () => {
                     </button>
                   </div>
                   {aiSearchFeedback && (
-                    <p className="mx-auto max-w-lg rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2 text-xs text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/35 dark:text-amber-200">
-                      {aiSearchFeedback}
-                    </p>
+                    <div className="mx-auto max-w-lg rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-left text-xs text-amber-950 dark:border-amber-800/70 dark:bg-amber-950/35 dark:text-amber-200">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {aiSearchFeedback.errorCode && (
+                          <span
+                            className={`rounded border px-1.5 py-0.5 font-mono-num text-[10px] font-bold ${getErrorCodeBadgeTone(
+                              aiSearchFeedback.errorCode,
+                            )}`}
+                          >
+                            {aiSearchFeedback.errorCode}
+                          </span>
+                        )}
+                        {aiSearchFeedback.httpStatus !== undefined && (
+                          <span className="font-mono-num text-[10px] opacity-80">
+                            HTTP {aiSearchFeedback.httpStatus}
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-1.5 leading-relaxed">{aiSearchFeedback.message}</p>
+                      {aiSearchFeedback.detail && (
+                        <p className="mt-1 font-mono-num text-[10px] opacity-75">
+                          {aiSearchFeedback.detail}
+                        </p>
+                      )}
+                    </div>
                   )}
                 </div>
               ) : (

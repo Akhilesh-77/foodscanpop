@@ -33,6 +33,65 @@ export interface AiLookupMetadata {
   notes?: string;
 }
 
+export type LookupErrorCode =
+  | 'API_CONNECTION_ERROR'
+  | 'API_KEY_ERROR'
+  | 'API_RATE_LIMIT'
+  | 'API_QUOTA_EXHAUSTED'
+  | 'PRODUCT_NOT_FOUND'
+  | 'INCOMPLETE_PRODUCT_DATA'
+  | 'GEMINI_ERROR'
+  | 'SEARCH_UNAVAILABLE'
+  | 'INVALID_UPC';
+
+export type LookupStageName =
+  | 'validation'
+  | 'catalog'
+  | 'external_api'
+  | 'gemini_fallback'
+  | 'gemini_enrichment';
+
+export type LookupStageStatus = 'success' | 'miss' | 'partial' | 'error' | 'skipped';
+
+export type LookupResolvedSource =
+  | 'local-catalog'
+  | 'local-cache'
+  | 'openfoodfacts-live'
+  | 'openfoodfacts-ai-enriched'
+  | 'ai-online-lookup';
+
+export interface LookupStageLog {
+  stage: LookupStageName;
+  label: string;
+  status: LookupStageStatus;
+  durationMs: number;
+  httpStatus?: number | null;
+  errorCode?: LookupErrorCode | null;
+  detail: string;
+  endpoint?: string;
+  attempts?: number;
+  variantsTried?: string[];
+  model?: string;
+  searchGroundingUsed?: boolean;
+  missingFields?: string[];
+}
+
+export interface LookupDiagnostics {
+  input: string;
+  normalizedBarcode: string;
+  barcodeFormat?: string;
+  hasValidCheckDigit?: boolean;
+  timestamp: string;
+  totalDurationMs: number;
+  finalOutcome: 'found' | 'incomplete' | 'failed';
+  resolvedSource?: LookupResolvedSource;
+  primaryErrorCode?: LookupErrorCode;
+  userTitle?: string;
+  userMessage?: string;
+  missingFields?: string[];
+  stages: LookupStageLog[];
+}
+
 export interface NullableNutritionValues {
   calories: number | null; // kcal
   sugar: number | null; // g

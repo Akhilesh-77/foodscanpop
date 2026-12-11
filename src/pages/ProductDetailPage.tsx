@@ -1,7 +1,8 @@
 import React, {useEffect, useMemo, useState} from 'react';
-import {Link, useNavigate, useParams} from 'react-router-dom';
+import {Link, useLocation, useNavigate, useParams} from 'react-router-dom';
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowLeft,
   ArrowLeftRight,
   Bookmark,
@@ -27,23 +28,41 @@ import {useApp} from '../context/AppContext';
 import {formatMsg} from '../i18n/translations';
 import {
   enrichExistingProductWithAi,
+  getMissingFieldNames,
   getNutritionalHighlights,
+  getSourceDisplayLabel,
   isProductDataIncomplete,
   LookupProgressStep,
   lookupProductByBarcode,
 } from '../services/foodApi';
 import {saltToSodiumMg} from '../utils/healthScore';
 import {parseAndExplainIngredients} from '../utils/ingredients';
-import {AiFieldStatus, CatalogProductRecord} from '../types';
+import {
+  AiFieldStatus,
+  CatalogProductRecord,
+  LookupDiagnostics,
+  LookupErrorCode,
+  LookupResolvedSource,
+} from '../types';
 import {ProductVisual} from '../components/ProductVisual';
 import {HealthScoreCard, HealthScoreInline} from '../components/HealthScoreCard';
 import {ManualProductModal} from '../components/ManualProductModal';
 import {ProductQrModal} from '../components/ProductQrModal';
+import {
+  getErrorCodeBadgeTone,
+  LookupDiagnosticsPanel,
+} from '../components/LookupDiagnosticsPanel';
 
 export const ProductDetailPage: React.FC = () => {
   const {id} = useParams<{id: string}>();
   const decodedId = id ? decodeURIComponent(id) : '';
   const navigate = useNavigate();
+  const location = useLocation();
+  const navState = location.state as {
+    lookupDiagnostics?: LookupDiagnostics;
+    resolvedOrigin?: LookupResolvedSource;
+  } | null;
+
   const {
     getProduct,
     allKnownProducts,
@@ -63,9 +82,26 @@ export const ProductDetailPage: React.FC = () => {
   const [lookupStep, setLookupStep] = useState<LookupProgressStep>('local');
   const [refreshingLive, setRefreshingLive] = useState(false);
   const [enrichingAi, setEnrichingAi] = useState(false);
-  const [notFound, setNotFound] = useState(false);
-  const [notFoundAiAttempted, setNotFoundAiAttempted] = useState(false);
-  const [notFoundAiUnavailable, setNotFoundAiUnavailable] = useState(false);
+  const [retryTick, setRetryTick] = useState(0);
+  const [lookupError, setLookupError] = useState<{
+    errorCode: LookupErrorCode;
+    userTitle: string;
+    userMessage: string;
+    diagnostics: LookupDiagnostics;
+  } | null>(null);
+  const [lookupDiagnostics, setLookupDiagnostics] = useState<LookupDiagnostics | null>(
+    navState?.lookupDiagnostics ?? null,
+  );
+  const [resolvedOrigin, setResolvedOrigin] = useState<LookupResolvedSource | undefined>(
+    navState?.resolvedOrigin,
+  );
+  const [actionFeedback, setActionFeedback] = useState<{
+    tone: 'error' | 'info';
+    errorCode?: LookupErrorCode;
+    httpStatus?: number;
+    message: string;
+    detail?: string;
+  } | null>(null);
   const [unitMode, setUnitMode] = useState<'100' | 'serving'>('100');
   const [expandedIngredient, setExpandedIngredient] = useState<string | null>(null);
   const [copiedUpc, setCopiedUpc] = useState(false);
@@ -73,33 +109,109 @@ export const ProductDetailPage: React.FC = () => {
   const [showQrModal, setShowQrModal] = useState(false);
 
   const localProduct = decodedId ? getProduct(decodedId) : undefined;
-  const product = localProduct ?? fetchedProduct;
+  const product = fetchedProduct ?? localProduct;
 
   useEffect(() => {
     setFetchedProduct(null);
-    setNotFound(false);
+    setLookupError(null);
+    setActionFeedback(null);
     setShowQrModal(false);
 
     if (!decodedId) {
-      setNotFound(true);
+      setLookupError({
+        errorCode: 'INVALID_UPC',
+        userTitle: 'Invalid Barcode Format',
+        userMessage: 'No barcode was provided in the product URL.',
+        diagnostics: {
+          input: '',
+          normalizedBarcode: '',
+          timestamp: new Date().toISOString(),
+          totalDurationMs: 0,
+          finalOutcome: 'failed',
+          primaryErrorCode: 'INVALID_UPC',
+          stages: [
+            {
+              stage: 'validation',
+              label: '1. Barcode Validation',
+              status: 'error',
+              durationMs: 0,
+              errorCode: 'INVALID_UPC',
+              detail: 'Empty product barcode parameter.',
+            },
+          ],
+        },
+      });
       return;
     }
 
-    if (localProduct) {
+    if (localProduct && retryTick === 0) {
       const hasServing =
         localProduct.perServing.calories !== null ||
         localProduct.perServing.sugar !== null ||
         localProduct.perServing.protein !== null;
       setUnitMode(hasServing && localProduct.servingLabel ? 'serving' : '100');
+
+      if (navState?.lookupDiagnostics && navState.lookupDiagnostics.normalizedBarcode === localProduct.barcode) {
+        setLookupDiagnostics(navState.lookupDiagnostics);
+        setResolvedOrigin(navState.resolvedOrigin);
+      } else {
+        const missing = getMissingFieldNames(localProduct);
+        const incomplete = isProductDataIncomplete(localProduct);
+        const origin: LookupResolvedSource = cachedProducts[localProduct.barcode]
+          ? 'local-cache'
+          : 'local-catalog';
+        setResolvedOrigin(origin);
+        setLookupDiagnostics({
+          input: decodedId,
+          normalizedBarcode: localProduct.barcode,
+          timestamp: new Date().toISOString(),
+          totalDurationMs: 1,
+          finalOutcome: incomplete ? 'incomplete' : 'found',
+          resolvedSource: origin,
+          primaryErrorCode: incomplete ? 'INCOMPLETE_PRODUCT_DATA' : undefined,
+          missingFields: incomplete ? missing : undefined,
+          stages: [
+            {
+              stage: 'validation',
+              label: '1. Barcode Validation',
+              status: 'success',
+              durationMs: 0,
+              detail: `Validated product identifier (${localProduct.barcode}).`,
+            },
+            {
+              stage: 'catalog',
+              label: '2. Product Catalogue Check',
+              status: incomplete ? 'partial' : 'success',
+              durationMs: 1,
+              errorCode: incomplete ? 'INCOMPLETE_PRODUCT_DATA' : null,
+              missingFields: incomplete ? missing : undefined,
+              detail: `Resolved directly from ${localProduct.dataSource}.`,
+            },
+            {
+              stage: 'external_api',
+              label: '3. External Product API (Open Food Facts)',
+              status: 'skipped',
+              durationMs: 0,
+              detail: 'Skipped — product already available in catalogue/cache.',
+            },
+            {
+              stage: 'gemini_fallback',
+              label: '4. Gemini Backend Fallback',
+              status: 'skipped',
+              durationMs: 0,
+              detail: 'Skipped — product already available in catalogue/cache.',
+            },
+          ],
+        });
+      }
       return;
     }
 
     let cancelled = false;
     setLoading(true);
     setLookupStep('local');
-    setNotFoundAiAttempted(false);
-    setNotFoundAiUnavailable(false);
     void lookupProductByBarcode(decodedId, cachedProducts, {
+      forceRefresh: retryTick > 0,
       onStep: (step) => {
         if (!cancelled) setLookupStep(step);
       },
@@ -109,16 +221,20 @@ export const ProductDetailPage: React.FC = () => {
       if (res.status === 'found') {
         cacheProduct(res.product);
         setFetchedProduct(res.product);
+        setLookupDiagnostics(res.diagnostics);
+        setResolvedOrigin(res.origin);
         const hasServing =
           res.product.perServing.calories !== null ||
           res.product.perServing.sugar !== null;
         setUnitMode(hasServing && res.product.servingLabel ? 'serving' : '100');
       } else {
-        setNotFound(true);
-        if (res.status === 'not_found') {
-          setNotFoundAiAttempted(Boolean(res.aiAttempted));
-          setNotFoundAiUnavailable(Boolean(res.aiUnavailable));
-        }
+        setLookupError({
+          errorCode: res.errorCode,
+          userTitle: res.userTitle,
+          userMessage: res.userMessage,
+          diagnostics: res.diagnostics,
+        });
+        setLookupDiagnostics(res.diagnostics);
       }
     });
 
@@ -126,17 +242,30 @@ export const ProductDetailPage: React.FC = () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [decodedId, localProduct?.barcode]);
+  }, [decodedId, localProduct?.barcode, retryTick]);
 
   const handleRefreshLiveApi = async () => {
     if (!product || refreshingLive) return;
     setRefreshingLive(true);
+    setActionFeedback(null);
     const res = await lookupProductByBarcode(product.barcode, cachedProducts, {
       forceRefresh: true,
     });
+    setLookupDiagnostics(res.diagnostics);
     if (res.status === 'found') {
       cacheProduct(res.product);
       setFetchedProduct(res.product);
+      setResolvedOrigin(res.origin);
+    } else {
+      setActionFeedback({
+        tone: 'error',
+        errorCode: res.errorCode,
+        message: res.userMessage,
+        detail: res.diagnostics.stages
+          .filter((s) => s.status === 'error' || s.status === 'miss')
+          .map((s) => `${s.label}: ${s.detail}`)
+          .join(' | '),
+      });
     }
     setRefreshingLive(false);
   };
@@ -144,10 +273,32 @@ export const ProductDetailPage: React.FC = () => {
   const handleEnrichWithAi = async () => {
     if (!product || enrichingAi) return;
     setEnrichingAi(true);
+    setActionFeedback(null);
     const res = await enrichExistingProductWithAi(product);
     if (res.status === 'enriched') {
       cacheProduct(res.product);
       setFetchedProduct(res.product);
+      setResolvedOrigin('openfoodfacts-ai-enriched');
+      setActionFeedback({
+        tone: 'info',
+        message: 'Updated missing fields using Gemini online search grounding.',
+      });
+    } else if (res.status === 'error') {
+      setActionFeedback({
+        tone: 'error',
+        errorCode: res.errorCode,
+        httpStatus: res.httpStatus,
+        message: res.userMessage || 'Gemini enrichment request failed.',
+        detail: res.detail,
+      });
+    } else {
+      setActionFeedback({
+        tone: 'info',
+        errorCode: 'PRODUCT_NOT_FOUND',
+        httpStatus: res.httpStatus,
+        message: 'No additional verified label details were found online for the missing fields.',
+        detail: res.detail,
+      });
     }
     setEnrichingAi(false);
   };
@@ -208,38 +359,64 @@ export const ProductDetailPage: React.FC = () => {
     );
   }
 
-  if (notFound || !product) {
+  if (lookupError || !product) {
+    const activeErrorCode: LookupErrorCode = lookupError?.errorCode ?? 'PRODUCT_NOT_FOUND';
     return (
       <div className="space-y-6">
-        <div className="fs-card mx-auto max-w-xl p-8 text-center">
-          <AlertCircle className="mx-auto h-10 w-10 text-rose-600 dark:text-rose-400" />
-          <h1 className="mt-3 font-display text-xl font-bold">{t.notFoundTitle}</h1>
-          <p className="mt-2 font-mono-num text-xs font-semibold text-teal-700 dark:text-teal-400">
-            {decodedId || '—'}
-          </p>
-          <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-            {notFoundAiUnavailable
-              ? t.aiUnavailableNote
-              : notFoundAiAttempted
-                ? t.aiNotFoundNote
-                : t.notFoundDesc}
-          </p>
-          <div className="mt-6 flex flex-wrap justify-center gap-3">
-            <button
-              type="button"
-              onClick={() => setShowManualAdd(true)}
-              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-teal-700 px-5 py-2 text-sm font-semibold text-white transition-colors hover:bg-teal-800 dark:bg-teal-600 cursor-pointer"
-            >
-              <PlusCircle className="h-4 w-4" />
-              <span>{t.addMissingProductBtn}</span>
-            </button>
-            <Link
-              to="/scan"
-              className="inline-flex min-h-[42px] items-center rounded-xl border border-slate-200 bg-white px-5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-            >
-              {t.productNotFoundBack}
-            </Link>
+        <div className="fs-card mx-auto max-w-2xl p-6 sm:p-8">
+          <div className="text-center">
+            <AlertCircle className="mx-auto h-10 w-10 text-rose-600 dark:text-rose-400" />
+            <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+              <h1 className="font-display text-xl font-bold text-slate-900 dark:text-white">
+                {lookupError?.userTitle || t.notFoundTitle}
+              </h1>
+              <span
+                className={`rounded-md border px-2 py-0.5 font-mono-num text-[11px] font-bold ${getErrorCodeBadgeTone(
+                  activeErrorCode,
+                )}`}
+              >
+                {activeErrorCode}
+              </span>
+            </div>
+            <p className="mt-2 font-mono-num text-xs font-semibold text-teal-700 dark:text-teal-400">
+              UPC: {decodedId || '—'}
+            </p>
+            <p className="mx-auto mt-2.5 max-w-lg text-sm leading-relaxed text-slate-600 dark:text-slate-400">
+              {lookupError?.userMessage || t.notFoundDesc}
+            </p>
+            <div className="mt-6 flex flex-wrap justify-center gap-3">
+              {activeErrorCode !== 'INVALID_UPC' && (
+                <button
+                  type="button"
+                  onClick={() => setRetryTick((n) => n + 1)}
+                  className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-slate-200 bg-white px-5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 cursor-pointer"
+                >
+                  <RefreshCw className="h-4 w-4" />
+                  <span>Retry Lookup</span>
+                </button>
+              )}
+              {activeErrorCode !== 'INVALID_UPC' && (
+                <button
+                  type="button"
+                  onClick={() => setShowManualAdd(true)}
+                  className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-teal-700 px-5 py-2 text-sm font-semibold text-white transition-colors hover:bg-teal-800 dark:bg-teal-600 cursor-pointer"
+                >
+                  <PlusCircle className="h-4 w-4" />
+                  <span>{t.addMissingProductBtn}</span>
+                </button>
+              )}
+              <Link
+                to="/scan"
+                className="inline-flex min-h-[42px] items-center rounded-xl border border-slate-200 bg-white px-5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+              >
+                {t.productNotFoundBack}
+              </Link>
+            </div>
           </div>
+
+          {lookupError?.diagnostics && (
+            <LookupDiagnosticsPanel diagnostics={lookupError.diagnostics} />
+          )}
         </div>
 
         {showManualAdd && (
@@ -250,7 +427,7 @@ export const ProductDetailPage: React.FC = () => {
               cacheProduct(newProduct);
               addScanRecord(newProduct, 'user-entry');
               setShowManualAdd(false);
-              setNotFound(false);
+              setLookupError(null);
               setFetchedProduct(newProduct);
             }}
           />
@@ -276,17 +453,8 @@ export const ProductDetailPage: React.FC = () => {
     product.dietaryTags.includes(pref),
   );
 
-  const sourceLabel =
-    product.verificationStatus === 'user_submitted'
-      ? t.userEntryBadge
-      : product.verificationStatus === 'ai_assisted'
-        ? t.aiSourceBadge
-        : product.aiLookupMeta?.mode === 'enriched'
-          ? t.aiEnrichedBadge
-          : product.dataSource.toLowerCase().includes('live')
-            ? t.liveApiSourceBadge
-            : t.localCatalogBadge;
-
+  const sourceLabel = getSourceDisplayLabel(resolvedOrigin, product);
+  const missingFields = getMissingFieldNames(product);
   const showAiEnrichBtn = isProductDataIncomplete(product);
 
   const nutritionRows = [
@@ -402,6 +570,64 @@ export const ProductDetailPage: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* Action Feedback (Refresh / AI Enrichment error or status) */}
+      {actionFeedback && (
+        <div
+          role={actionFeedback.tone === 'error' ? 'alert' : 'status'}
+          className={`rounded-2xl border p-4 text-xs ${
+            actionFeedback.tone === 'error'
+              ? 'border-rose-200 bg-rose-50/90 text-rose-950 dark:border-rose-800/70 dark:bg-rose-950/35 dark:text-rose-100'
+              : 'border-teal-200 bg-teal-50/80 text-teal-950 dark:border-teal-800/70 dark:bg-teal-950/35 dark:text-teal-100'
+          }`}
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            {actionFeedback.errorCode && (
+              <span
+                className={`rounded border px-1.5 py-0.5 font-mono-num text-[10px] font-bold ${getErrorCodeBadgeTone(
+                  actionFeedback.errorCode,
+                )}`}
+              >
+                {actionFeedback.errorCode}
+              </span>
+            )}
+            {actionFeedback.httpStatus !== undefined && (
+              <span className="font-mono-num text-[10px] opacity-80">
+                HTTP {actionFeedback.httpStatus}
+              </span>
+            )}
+          </div>
+          <p className="mt-1.5 leading-relaxed">{actionFeedback.message}</p>
+          {actionFeedback.detail && (
+            <p className="mt-1 font-mono-num text-[10px] opacity-75">{actionFeedback.detail}</p>
+          )}
+        </div>
+      )}
+
+      {/* INCOMPLETE_PRODUCT_DATA Notice */}
+      {showAiEnrichBtn && (
+        <div className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/80 p-4 text-xs text-amber-950 dark:border-amber-800/70 dark:bg-amber-950/35 dark:text-amber-100">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" />
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-semibold">Partial Product Data Available</span>
+                <span
+                  className={`rounded border px-1.5 py-0.5 font-mono-num text-[10px] font-bold ${getErrorCodeBadgeTone(
+                    'INCOMPLETE_PRODUCT_DATA',
+                  )}`}
+                >
+                  INCOMPLETE_PRODUCT_DATA
+                </span>
+              </div>
+              <p className="mt-1 leading-relaxed opacity-90">
+                Missing from source record: <strong className="font-mono-num">{missingFields.join(', ')}</strong>.
+                FoodScan displays only confirmed fields and never invents missing nutrition values.
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Hero Product Split */}
       <section className="fs-card grid items-stretch gap-6 p-5 sm:p-7 lg:grid-cols-12">
@@ -835,37 +1061,43 @@ export const ProductDetailPage: React.FC = () => {
       )}
 
       {/* Data Source & Transparency Footer */}
-      <section className="fs-card flex flex-wrap items-start justify-between gap-4 p-5">
-        <div className="flex max-w-3xl items-start gap-3">
-          <Info className="mt-0.5 h-5 w-5 shrink-0 text-teal-700 dark:text-teal-400" />
-          <div className="text-xs leading-relaxed">
-            <p className="font-semibold text-slate-900 dark:text-white">
-              {t.dataSourceLabel} {product.dataSource}
-            </p>
-            <p className="mt-1 text-slate-600 dark:text-slate-400">{t.disclaimerText}</p>
+      <section className="fs-card space-y-4 p-5">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex max-w-3xl items-start gap-3">
+            <Info className="mt-0.5 h-5 w-5 shrink-0 text-teal-700 dark:text-teal-400" />
+            <div className="text-xs leading-relaxed">
+              <p className="font-semibold text-slate-900 dark:text-white">
+                {t.dataSourceLabel} {sourceLabel}
+              </p>
+              <p className="mt-1 text-slate-600 dark:text-slate-400">{t.disclaimerText}</p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              to="/how-it-works"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+            >
+              <BookOpen className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
+              <span>{t.navHowItWorks}</span>
+            </Link>
+            {product.sourceUrl && (
+              <a
+                href={product.sourceUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 whitespace-nowrap"
+              >
+                <span>{t.openSourceLink}</span>
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            )}
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Link
-            to="/how-it-works"
-            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-          >
-            <BookOpen className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
-            <span>{t.navHowItWorks}</span>
-          </Link>
-          {product.sourceUrl && (
-            <a
-              href={product.sourceUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 whitespace-nowrap"
-            >
-              <span>{t.openSourceLink}</span>
-              <ExternalLink className="h-3.5 w-3.5" />
-            </a>
-          )}
-        </div>
+        {lookupDiagnostics && (
+          <LookupDiagnosticsPanel diagnostics={lookupDiagnostics} compact />
+        )}
       </section>
 
       {showQrModal && (

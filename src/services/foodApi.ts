@@ -1,6 +1,14 @@
-import {CatalogProductRecord, DietaryTag, ProductCategory} from '../types';
+import {
+  CatalogProductRecord,
+  DietaryTag,
+  LookupDiagnostics,
+  LookupErrorCode,
+  LookupResolvedSource,
+  LookupStageLog,
+  ProductCategory,
+} from '../types';
 import {VERIFIED_UPC_CATALOG} from '../data/upcCatalog';
-import {barcodesMatch, expandUpcEToUpcA, normalizeBarcode} from '../utils/barcode';
+import {barcodesMatch, normalizeBarcode, validateBarcodeFormat} from '../utils/barcode';
 
 const OFF_FIELDS = [
   'code',
@@ -254,28 +262,115 @@ export type BarcodeLookupResult =
   | {
       status: 'found';
       product: CatalogProductRecord;
-      origin:
-        | 'local-catalog'
-        | 'local-cache'
-        | 'openfoodfacts-live'
-        | 'openfoodfacts-ai-enriched'
-        | 'ai-online-lookup';
+      origin: LookupResolvedSource;
+      incompleteData: boolean;
+      missingFields: string[];
+      diagnostics: LookupDiagnostics;
     }
   | {
-      status: 'not_found';
+      status: 'error';
       barcode: string;
-      aiAttempted?: boolean;
-      aiUnavailable?: boolean;
-    }
-  | {
-      status: 'offline_miss';
-      barcode: string;
-    }
-  | {
-      status: 'network_error';
-      barcode: string;
-      message: string;
+      errorCode: LookupErrorCode;
+      userTitle: string;
+      userMessage: string;
+      diagnostics: LookupDiagnostics;
     };
+
+export function getSourceDisplayLabel(
+  origin: LookupResolvedSource | undefined,
+  product?: CatalogProductRecord,
+): string {
+  if (origin === 'local-catalog') return 'Built-in Verified Product Catalogue';
+  if (origin === 'local-cache') {
+    if (product?.verificationStatus === 'user_submitted') return 'User-Submitted Product';
+    if (product?.verificationStatus === 'ai_assisted') return 'Cached Gemini Online Lookup';
+    return 'Cached Product Record';
+  }
+  if (origin === 'openfoodfacts-live') return 'Open Food Facts (External Product API v2)';
+  if (origin === 'openfoodfacts-ai-enriched') return 'Open Food Facts API + Gemini Online Search';
+  if (origin === 'ai-online-lookup') return 'Gemini AI Online Search';
+  return product?.dataSource || 'FoodScan Catalogue';
+}
+
+export function getUserFriendlyErrorCopy(
+  errorCode: LookupErrorCode,
+  barcode: string,
+  extraDetail?: string,
+): {title: string; message: string} {
+  switch (errorCode) {
+    case 'INVALID_UPC':
+      return {
+        title: 'Invalid Barcode Format',
+        message:
+          extraDetail ||
+          `“${barcode || 'Empty code'}” is not a valid retail barcode. Enter a valid 8, 12, 13, or 14-digit UPC/EAN code with a valid check digit.`,
+      };
+    case 'API_CONNECTION_ERROR':
+      return {
+        title: 'Unable to Reach Product Services',
+        message:
+          'The product lookup service could not be reached right now due to a network or timeout issue. Check your internet connection and try again.',
+      };
+    case 'API_KEY_ERROR':
+      return {
+        title: 'AI Service Configuration Issue',
+        message:
+          'This barcode was not in Open Food Facts, and the Gemini backend could not authenticate with its API key. Check the server API key settings.',
+      };
+    case 'API_RATE_LIMIT':
+      return {
+        title: 'Too Many Requests — Please Wait',
+        message:
+          'The lookup service temporarily limited requests to protect stability. Wait a few moments and try scanning or searching again.',
+      };
+    case 'API_QUOTA_EXHAUSTED':
+      return {
+        title: 'AI Lookup Quota Exhausted',
+        message:
+          'This barcode was not found in the Open Food Facts database, and the Gemini online search quota is currently exhausted. You can add this product manually or try again after quota resets.',
+      };
+    case 'SEARCH_UNAVAILABLE':
+      return {
+        title: 'Online Search Retrieval Unavailable',
+        message:
+          'This barcode was not found in Open Food Facts, and Gemini online search grounding is currently unavailable to verify external web listings.',
+      };
+    case 'GEMINI_ERROR':
+      return {
+        title: 'AI Product Lookup Failed',
+        message:
+          'This barcode was not found in Open Food Facts, and the Gemini backup lookup encountered a server error. Please retry shortly or enter the label manually.',
+      };
+    case 'INCOMPLETE_PRODUCT_DATA':
+      return {
+        title: 'Partial Product Information Available',
+        message:
+          'The product was found, but some nutrition facts or ingredient details are missing from the source record. FoodScan never invents missing values.',
+      };
+    case 'PRODUCT_NOT_FOUND':
+    default:
+      return {
+        title: 'No Matching Product Found',
+        message: `Both Open Food Facts and online lookup responded normally, but no verified food product matched barcode ${barcode}. You can add it from the package label.`,
+      };
+  }
+}
+
+interface ServerExternalLookupResponse {
+  found: boolean;
+  barcode?: string;
+  matchedVariant?: string;
+  httpStatus?: number;
+  statusVerbose?: string;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  product?: any;
+  errorCode?: LookupErrorCode;
+  message?: string;
+  variantsTried?: string[];
+  attempts?: number;
+  durationMs?: number;
+  endpoint?: string;
+}
 
 interface ServerAiLookupResponse {
   found?: boolean;
@@ -297,8 +392,17 @@ interface ServerAiLookupResponse {
   notes?: string;
   model?: string;
   retrievedAt?: string;
+  errorCode?: LookupErrorCode;
   code?: string;
   error?: string;
+  httpStatus?: number;
+  upstreamStatus?: number | null;
+  searchGroundingUsed?: boolean;
+  searchGroundingError?: boolean;
+  attempts?: number;
+  durationMs?: number;
+  incomplete?: boolean;
+  missingFields?: string[];
 }
 
 function sanitizeClientHttpUrl(raw: unknown): string | null {
@@ -312,6 +416,16 @@ function sanitizeClientHttpUrl(raw: unknown): string | null {
   }
 }
 
+function sanitizeClientErrorMessage(raw: unknown): string {
+  const s = raw instanceof Error ? raw.message : String(raw ?? '');
+  return s
+    .replace(/AIza[0-9A-Za-z_-]{10,}/g, '[REDACTED_KEY]')
+    .replace(/(?:api[_-]?key|token|secret)\s*[:=]\s*[^\s"'&,;}]+/gi, '[REDACTED]')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 260);
+}
+
 export function isProductDataIncomplete(product: CatalogProductRecord): boolean {
   const nutrientCount = Object.values(product.per100).filter(
     (v) => v !== null && Number.isFinite(v),
@@ -319,7 +433,7 @@ export function isProductDataIncomplete(product: CatalogProductRecord): boolean 
   return nutrientCount < 3 || !product.ingredientsText;
 }
 
-function getMissingFieldNames(product: CatalogProductRecord): string[] {
+export function getMissingFieldNames(product: CatalogProductRecord): string[] {
   const missing: string[] = [];
   if (product.per100.calories === null) missing.push('calories');
   if (product.per100.sugar === null) missing.push('sugar');
@@ -329,7 +443,6 @@ function getMissingFieldNames(product: CatalogProductRecord): string[] {
   if (product.per100.protein === null) missing.push('protein');
   if (product.per100.fiber === null) missing.push('fiber');
   if (!product.ingredientsText) missing.push('ingredients');
-  if (product.allergens.length === 0) missing.push('allergens');
   if (!product.imageUrl) missing.push('image');
   return missing;
 }
@@ -373,7 +486,6 @@ function mergeAiEnrichment(
     base.allergens.length > 0 ? base.allergens : (aiData.allergens ?? []);
   const mergedImage = base.imageUrl || sanitizeClientHttpUrl(aiData.imageUrl);
 
-  // Mark fields already present from Open Food Facts as verified, and preserve AI statuses for newly filled fields
   const mergedFieldStatus: Record<string, 'verified' | 'uncertain' | 'missing'> = {
     name: 'verified',
     brand: base.brand && base.brand !== '—' ? 'verified' : (aiData.fieldStatus?.brand ?? 'missing'),
@@ -512,6 +624,18 @@ function mapAiResponseToRecord(
   };
 }
 
+interface AiCallOutcome {
+  ok: boolean;
+  httpStatus: number;
+  errorCode?: LookupErrorCode;
+  errorMessage?: string;
+  model?: string;
+  searchGroundingUsed?: boolean;
+  attempts?: number;
+  durationMs: number;
+  data?: ServerAiLookupResponse;
+}
+
 async function callServerAiLookup(payload: {
   barcode?: string;
   query?: string;
@@ -521,13 +645,10 @@ async function callServerAiLookup(payload: {
     ingredientsText?: string | null;
     missingFields?: string[];
   };
-}): Promise<{
-  ok: boolean;
-  unavailable?: boolean;
-  data?: ServerAiLookupResponse;
-}> {
+}): Promise<AiCallOutcome> {
+  const startedAt = performance.now();
   const controller = new AbortController();
-  const timeout = window.setTimeout(() => controller.abort(), 18000);
+  const timeout = window.setTimeout(() => controller.abort(), 26000);
   try {
     const res = await fetch('/api/ai-product-lookup', {
       method: 'POST',
@@ -535,57 +656,277 @@ async function callServerAiLookup(payload: {
       body: JSON.stringify(payload),
       signal: controller.signal,
     });
-    if (res.status === 503) {
-      return {ok: false, unavailable: true};
+
+    let parsed: ServerAiLookupResponse | undefined;
+    try {
+      parsed = (await res.json()) as ServerAiLookupResponse;
+    } catch {
+      parsed = undefined;
     }
+
+    const durationMs = Math.round(performance.now() - startedAt);
+
     if (!res.ok) {
-      return {ok: false, unavailable: false};
+      const derivedCode: LookupErrorCode =
+        parsed?.errorCode ??
+        (res.status === 401 || res.status === 403
+          ? 'API_KEY_ERROR'
+          : res.status === 429
+            ? 'API_RATE_LIMIT'
+            : res.status === 504
+              ? 'API_CONNECTION_ERROR'
+              : 'GEMINI_ERROR');
+
+      return {
+        ok: false,
+        httpStatus: res.status,
+        errorCode: derivedCode,
+        errorMessage:
+          sanitizeClientErrorMessage(parsed?.error || `Gemini backend returned HTTP ${res.status}.`),
+        model: parsed?.model ?? 'gemini-4-hydrogen',
+        searchGroundingUsed: parsed?.searchGroundingUsed ?? true,
+        attempts: parsed?.attempts ?? 1,
+        durationMs,
+        data: parsed,
+      };
     }
-    const data = (await res.json()) as ServerAiLookupResponse;
-    return {ok: true, data};
-  } catch {
-    return {ok: false, unavailable: false};
+
+    return {
+      ok: true,
+      httpStatus: res.status,
+      errorCode: parsed?.found ? undefined : (parsed?.errorCode ?? 'PRODUCT_NOT_FOUND'),
+      errorMessage: parsed?.notes,
+      model: parsed?.model ?? 'gemini-4-hydrogen',
+      searchGroundingUsed: parsed?.searchGroundingUsed ?? true,
+      attempts: parsed?.attempts ?? 1,
+      durationMs,
+      data: parsed,
+    };
+  } catch (err) {
+    const durationMs = Math.round(performance.now() - startedAt);
+    const isTimeout = err instanceof Error && err.name === 'AbortError';
+    return {
+      ok: false,
+      httpStatus: isTimeout ? 504 : 0,
+      errorCode: 'API_CONNECTION_ERROR',
+      errorMessage: isTimeout
+        ? 'Gemini backend request timed out after 26s.'
+        : sanitizeClientErrorMessage(err) || 'Could not reach the FoodScan backend server.',
+      model: 'gemini-4-hydrogen',
+      searchGroundingUsed: true,
+      attempts: 1,
+      durationMs,
+    };
   } finally {
     window.clearTimeout(timeout);
+  }
+}
+
+interface ExternalApiCallOutcome {
+  found: boolean;
+  product?: CatalogProductRecord;
+  httpStatus: number;
+  errorCode?: LookupErrorCode;
+  message: string;
+  endpoint: string;
+  variantsTried: string[];
+  attempts: number;
+  durationMs: number;
+}
+
+async function callServerExternalProductApi(barcode: string): Promise<ExternalApiCallOutcome> {
+  const startedAt = performance.now();
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 18000);
+  try {
+    const res = await fetch(`/api/external-product/${encodeURIComponent(barcode)}`, {
+      method: 'GET',
+      headers: {Accept: 'application/json'},
+      signal: controller.signal,
+    });
+    const durationMs = Math.round(performance.now() - startedAt);
+
+    let payload: ServerExternalLookupResponse | null = null;
+    try {
+      payload = (await res.json()) as ServerExternalLookupResponse;
+    } catch {
+      payload = null;
+    }
+
+    if (res.ok && payload?.found && payload.product) {
+      const mapped = mapOffProductToRecord(payload.product, payload.matchedVariant || barcode);
+      return {
+        found: true,
+        product: mapped,
+        httpStatus: payload.httpStatus ?? 200,
+        message: `Found in Open Food Facts (${payload.statusVerbose || 'product found'}) via variant ${payload.matchedVariant || barcode}.`,
+        endpoint: payload.endpoint || `/api/external-product/${barcode}`,
+        variantsTried: payload.variantsTried ?? [barcode],
+        attempts: payload.attempts ?? 1,
+        durationMs: payload.durationMs ?? durationMs,
+      };
+    }
+
+    const errorCode: LookupErrorCode =
+      payload?.errorCode ??
+      (res.status === 429
+        ? 'API_RATE_LIMIT'
+        : res.status === 400
+          ? 'INVALID_UPC'
+          : res.status >= 500
+            ? 'API_CONNECTION_ERROR'
+            : 'PRODUCT_NOT_FOUND');
+
+    return {
+      found: false,
+      httpStatus: payload?.httpStatus ?? res.status,
+      errorCode,
+      message:
+        sanitizeClientErrorMessage(
+          payload?.message || `External product API returned HTTP ${res.status}.`,
+        ),
+      endpoint: payload?.endpoint || 'world.openfoodfacts.org/api/v2/product',
+      variantsTried: payload?.variantsTried ?? [barcode],
+      attempts: payload?.attempts ?? 1,
+      durationMs: payload?.durationMs ?? durationMs,
+    };
+  } catch (err) {
+    const durationMs = Math.round(performance.now() - startedAt);
+    const isTimeout = err instanceof Error && err.name === 'AbortError';
+    return {
+      found: false,
+      httpStatus: isTimeout ? 504 : 0,
+      errorCode: 'API_CONNECTION_ERROR',
+      message: isTimeout
+        ? 'External product API request timed out after 18s.'
+        : sanitizeClientErrorMessage(err) || 'Could not reach the external product API.',
+      endpoint: '/api/external-product',
+      variantsTried: [barcode],
+      attempts: 1,
+      durationMs,
+    };
+  } finally {
+    window.clearTimeout(timeout);
+  }
+}
+
+function logLookupDiagnostics(diag: LookupDiagnostics): void {
+  const header = `[FoodScan Lookup] UPC="${diag.normalizedBarcode || diag.input}" outcome=${diag.finalOutcome.toUpperCase()}${
+    diag.resolvedSource ? ` source=${diag.resolvedSource}` : ''
+  }${diag.primaryErrorCode ? ` code=${diag.primaryErrorCode}` : ''} (${diag.totalDurationMs}ms)`;
+
+  if (typeof console.groupCollapsed === 'function') {
+    console.groupCollapsed(header);
+  } else {
+    console.info(header);
+  }
+  for (const s of diag.stages) {
+    const line = `[Stage: ${s.label}] status=${s.status} duration=${s.durationMs}ms${
+      s.httpStatus !== undefined && s.httpStatus !== null ? ` http=${s.httpStatus}` : ''
+    }${s.errorCode ? ` code=${s.errorCode}` : ''} — ${s.detail}`;
+    if (s.status === 'error') {
+      console.error(line);
+    } else if (s.status === 'partial' || s.status === 'miss') {
+      console.warn(line);
+    } else {
+      console.info(line);
+    }
+  }
+  if (typeof console.groupEnd === 'function') {
+    console.groupEnd();
   }
 }
 
 export async function searchProductViaAiOnline(
   query: string,
 ): Promise<{
-  status: 'found' | 'not_found' | 'unavailable';
+  status: 'found' | 'not_found' | 'error';
   product?: CatalogProductRecord;
+  errorCode?: LookupErrorCode;
+  httpStatus?: number;
+  userMessage?: string;
+  detail?: string;
 }> {
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    return {status: 'unavailable'};
+    const copy = getUserFriendlyErrorCopy('API_CONNECTION_ERROR', query);
+    return {
+      status: 'error',
+      errorCode: 'API_CONNECTION_ERROR',
+      httpStatus: 0,
+      userMessage: copy.message,
+      detail: 'Device is offline.',
+    };
   }
   const trimmed = query.trim();
-  if (trimmed.length < 2) return {status: 'not_found'};
+  if (trimmed.length < 2) {
+    return {status: 'not_found', errorCode: 'PRODUCT_NOT_FOUND'};
+  }
 
+  console.info(`[FoodScan Lookup][AI Search] Querying Gemini backend for "${trimmed}"`);
   const aiRes = await callServerAiLookup({query: trimmed});
-  if (aiRes.unavailable) return {status: 'unavailable'};
   if (aiRes.ok && aiRes.data?.found) {
+    console.info(
+      `[FoodScan Lookup][AI Search] FOUND "${aiRes.data.name}" (${aiRes.durationMs}ms, HTTP ${aiRes.httpStatus})`,
+    );
     return {
       status: 'found',
       product: mapAiResponseToRecord(aiRes.data, ''),
+      httpStatus: aiRes.httpStatus,
     };
   }
-  return {status: 'not_found'};
+  if (!aiRes.ok) {
+    const code = aiRes.errorCode ?? 'GEMINI_ERROR';
+    const copy = getUserFriendlyErrorCopy(code, trimmed);
+    console.error(
+      `[FoodScan Lookup][AI Search] FAILED code=${code} http=${aiRes.httpStatus} detail=${aiRes.errorMessage}`,
+    );
+    return {
+      status: 'error',
+      errorCode: code,
+      httpStatus: aiRes.httpStatus,
+      userMessage: copy.message,
+      detail: aiRes.errorMessage,
+    };
+  }
+  console.warn(`[FoodScan Lookup][AI Search] No verified match for "${trimmed}"`);
+  return {
+    status: 'not_found',
+    errorCode: 'PRODUCT_NOT_FOUND',
+    httpStatus: aiRes.httpStatus,
+    userMessage: getUserFriendlyErrorCopy('PRODUCT_NOT_FOUND', trimmed).message,
+    detail: aiRes.errorMessage,
+  };
 }
 
 export async function enrichExistingProductWithAi(
   product: CatalogProductRecord,
 ): Promise<{
-  status: 'enriched' | 'unchanged' | 'unavailable';
+  status: 'enriched' | 'unchanged' | 'error';
   product: CatalogProductRecord;
+  errorCode?: LookupErrorCode;
+  httpStatus?: number;
+  userMessage?: string;
+  detail?: string;
 }> {
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    return {status: 'unavailable', product};
+    const copy = getUserFriendlyErrorCopy('API_CONNECTION_ERROR', product.barcode);
+    return {
+      status: 'error',
+      product,
+      errorCode: 'API_CONNECTION_ERROR',
+      httpStatus: 0,
+      userMessage: copy.message,
+      detail: 'Device is offline.',
+    };
   }
   const missingFields = getMissingFieldNames(product);
   if (missingFields.length === 0) {
     return {status: 'unchanged', product};
   }
+
+  console.info(
+    `[FoodScan Lookup][AI Enrichment] Enriching UPC=${product.barcode} missing=[${missingFields.join(', ')}]`,
+  );
   const aiRes = await callServerAiLookup({
     barcode: /^\d{8,14}$/.test(product.barcode) ? product.barcode : undefined,
     query: `${product.brand !== '—' ? product.brand : ''} ${product.name}`.trim(),
@@ -596,32 +937,37 @@ export async function enrichExistingProductWithAi(
       missingFields,
     },
   });
-  if (aiRes.unavailable) return {status: 'unavailable', product};
   if (aiRes.ok && aiRes.data?.found) {
+    console.info(
+      `[FoodScan Lookup][AI Enrichment] Enriched "${product.name}" (${aiRes.durationMs}ms)`,
+    );
     return {
       status: 'enriched',
       product: mergeAiEnrichment(product, aiRes.data),
+      httpStatus: aiRes.httpStatus,
     };
   }
-  return {status: 'unchanged', product};
-}
-
-async function fetchOffSingleBarcode(code: string): Promise<CatalogProductRecord | null> {
-  const controller = new AbortController();
-  const timeout = window.setTimeout(() => controller.abort(), 9500);
-  try {
-    const res = await fetch(
-      `https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(code)}.json?fields=${OFF_FIELDS}`,
-      {signal: controller.signal},
+  if (!aiRes.ok) {
+    const code = aiRes.errorCode ?? 'GEMINI_ERROR';
+    const copy = getUserFriendlyErrorCopy(code, product.barcode);
+    console.error(
+      `[FoodScan Lookup][AI Enrichment] FAILED code=${code} http=${aiRes.httpStatus} detail=${aiRes.errorMessage}`,
     );
-    if (res.status === 404) return null;
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-    if (data.status !== 1 || !data.product) return null;
-    return mapOffProductToRecord(data.product, code);
-  } finally {
-    window.clearTimeout(timeout);
+    return {
+      status: 'error',
+      product,
+      errorCode: code,
+      httpStatus: aiRes.httpStatus,
+      userMessage: copy.message,
+      detail: aiRes.errorMessage,
+    };
   }
+  return {
+    status: 'unchanged',
+    product,
+    httpStatus: aiRes.httpStatus,
+    detail: aiRes.errorMessage,
+  };
 }
 
 export async function lookupProductByBarcode(
@@ -633,132 +979,408 @@ export async function lookupProductByBarcode(
     onStep?: (step: LookupProgressStep) => void;
   },
 ): Promise<BarcodeLookupResult> {
+  const totalStart = performance.now();
+  const timestamp = new Date().toISOString();
   const trimmedRaw = rawBarcode.trim();
   const cleaned = normalizeBarcode(trimmedRaw);
-  if (!cleaned) {
-    return {status: 'not_found', barcode: ''};
-  }
+  const stages: LookupStageLog[] = [];
 
-  // STEP 1 — Existing Local Cache & Built-in 120+ Product Catalogue
-  if (!options?.forceRefresh) {
-    options?.onStep?.('local');
-    const cachedMatch = Object.values(extraProducts).find(
+  // Stage 1A: Check if this matches a known custom local/cached product ID before rejecting non-numeric IDs
+  const validationStart = performance.now();
+  const validation = validateBarcodeFormat(trimmedRaw);
+
+  if (!options?.forceRefresh && cleaned) {
+    const customCacheMatch = Object.values(extraProducts).find(
       (p) =>
         p.id === trimmedRaw ||
         p.barcode === trimmedRaw ||
         barcodesMatch(p.barcode, cleaned),
     );
-    if (cachedMatch) {
-      return {status: 'found', product: cachedMatch, origin: 'local-cache'};
-    }
+    const localCatalogMatch = VERIFIED_UPC_CATALOG.find((p) => barcodesMatch(p.barcode, cleaned));
 
-    const localMatch = VERIFIED_UPC_CATALOG.find((p) => barcodesMatch(p.barcode, cleaned));
-    if (localMatch) {
-      return {status: 'found', product: localMatch, origin: 'local-catalog'};
-    }
-  }
+    if (customCacheMatch || localCatalogMatch) {
+      const matched = customCacheMatch ?? localCatalogMatch!;
+      const origin: LookupResolvedSource = customCacheMatch ? 'local-cache' : 'local-catalog';
+      const missingFields = getMissingFieldNames(matched);
+      const incompleteData = isProductDataIncomplete(matched);
 
-  // Only numeric retail barcodes can be queried on external APIs / UPC search
-  if (!/^\d{8,14}$/.test(cleaned)) {
-    return {status: 'not_found', barcode: trimmedRaw};
-  }
-
-  // Offline check before external API / AI network calls
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    return {status: 'offline_miss', barcode: cleaned};
-  }
-
-  // STEP 2 — External Product API (Open Food Facts v2)
-  options?.onStep?.('api');
-  const variants = new Set<string>([cleaned]);
-  if (cleaned.length === 12) variants.add(`0${cleaned}`);
-  if (cleaned.length === 13 && cleaned.startsWith('0')) variants.add(cleaned.slice(1));
-  if (cleaned.length === 8) {
-    const expanded = expandUpcEToUpcA(cleaned);
-    if (expanded) {
-      variants.add(expanded);
-      variants.add(`0${expanded}`);
-    }
-  }
-
-  let offFound: CatalogProductRecord | null = null;
-  let offNetworkError: string | null = null;
-
-  try {
-    for (const candidate of variants) {
-      const found = await fetchOffSingleBarcode(candidate);
-      if (found) {
-        offFound = found;
-        break;
-      }
-    }
-  } catch (err) {
-    offNetworkError =
-      err instanceof Error
-        ? err.message
-        : 'Could not reach Open Food Facts database right now.';
-  }
-
-  if (offFound) {
-    // If Open Food Facts returned incomplete data, attempt Step 3 AI enrichment for missing fields only
-    if (!options?.skipAiFallback && isProductDataIncomplete(offFound)) {
-      options?.onStep?.('enrich');
-      const aiEnrich = await callServerAiLookup({
-        barcode: offFound.barcode,
-        query: `${offFound.brand !== '—' ? offFound.brand : ''} ${offFound.name}`.trim(),
-        existingPartial: {
-          name: offFound.name,
-          brand: offFound.brand,
-          ingredientsText: offFound.ingredientsText,
-          missingFields: getMissingFieldNames(offFound),
-        },
+      stages.push({
+        stage: 'validation',
+        label: '1. Barcode Validation',
+        status: 'success',
+        durationMs: Math.round(performance.now() - validationStart),
+        detail: validation.isValidRetail
+          ? `Valid ${validation.format} barcode (${cleaned}).`
+          : `Matched stored product identifier (${matched.barcode}).`,
       });
-      if (aiEnrich.ok && aiEnrich.data?.found) {
-        return {
-          status: 'found',
-          product: mergeAiEnrichment(offFound, aiEnrich.data),
-          origin: 'openfoodfacts-ai-enriched',
-        };
-      }
+      options?.onStep?.('local');
+      stages.push({
+        stage: 'catalog',
+        label: '2. Product Catalogue Check',
+        status: incompleteData ? 'partial' : 'success',
+        durationMs: 1,
+        errorCode: incompleteData ? 'INCOMPLETE_PRODUCT_DATA' : null,
+        missingFields: incompleteData ? missingFields : undefined,
+        detail:
+          origin === 'local-catalog'
+            ? `Exact match found in built-in verified product catalogue: "${matched.name}".`
+            : `Exact match found in saved product cache: "${matched.name}" (${matched.dataSource}).`,
+      });
+      stages.push({
+        stage: 'external_api',
+        label: '3. External Product API (Open Food Facts)',
+        status: 'skipped',
+        durationMs: 0,
+        detail: 'Skipped — exact match already found in catalogue.',
+      });
+      stages.push({
+        stage: 'gemini_fallback',
+        label: '4. Gemini Backend Fallback',
+        status: 'skipped',
+        durationMs: 0,
+        detail: 'Skipped — product already resolved from catalogue.',
+      });
+
+      const diagnostics: LookupDiagnostics = {
+        input: trimmedRaw,
+        normalizedBarcode: matched.barcode,
+        barcodeFormat: validation.format,
+        hasValidCheckDigit: validation.hasValidCheckDigit,
+        timestamp,
+        totalDurationMs: Math.round(performance.now() - totalStart),
+        finalOutcome: incompleteData ? 'incomplete' : 'found',
+        resolvedSource: origin,
+        primaryErrorCode: incompleteData ? 'INCOMPLETE_PRODUCT_DATA' : undefined,
+        missingFields: incompleteData ? missingFields : undefined,
+        stages,
+      };
+      logLookupDiagnostics(diagnostics);
+      return {
+        status: 'found',
+        product: matched,
+        origin,
+        incompleteData,
+        missingFields,
+        diagnostics,
+      };
     }
-    return {status: 'found', product: offFound, origin: 'openfoodfacts-live'};
   }
 
-  // STEP 3 — AI-Assisted Online Lookup via Server-Side Gemini + Google Search Grounding
+  // Stage 1B: Strict retail barcode format + GS1 check-digit validation
+  if (!cleaned || !validation.isValidRetail || !validation.hasValidCheckDigit) {
+    const reasonDetail = !cleaned
+      ? 'No barcode digits were entered.'
+      : !validation.isValidRetail
+        ? `"${cleaned}" has ${cleaned.length} characters and is not a valid 8, 12, 13, or 14-digit UPC/EAN/GTIN barcode.`
+        : `"${cleaned}" (${validation.format}) failed GS1 check-digit validation. Please double-check the digits on the package.`;
+
+    stages.push({
+      stage: 'validation',
+      label: '1. Barcode Validation',
+      status: 'error',
+      durationMs: Math.round(performance.now() - validationStart),
+      errorCode: 'INVALID_UPC',
+      detail: reasonDetail,
+    });
+
+    const copy = getUserFriendlyErrorCopy('INVALID_UPC', trimmedRaw, reasonDetail);
+    const diagnostics: LookupDiagnostics = {
+      input: trimmedRaw,
+      normalizedBarcode: cleaned,
+      barcodeFormat: validation.format,
+      hasValidCheckDigit: validation.hasValidCheckDigit,
+      timestamp,
+      totalDurationMs: Math.round(performance.now() - totalStart),
+      finalOutcome: 'failed',
+      primaryErrorCode: 'INVALID_UPC',
+      userTitle: copy.title,
+      userMessage: copy.message,
+      stages,
+    };
+    logLookupDiagnostics(diagnostics);
+    return {
+      status: 'error',
+      barcode: trimmedRaw,
+      errorCode: 'INVALID_UPC',
+      userTitle: copy.title,
+      userMessage: copy.message,
+      diagnostics,
+    };
+  }
+
+  stages.push({
+    stage: 'validation',
+    label: '1. Barcode Validation',
+    status: 'success',
+    durationMs: Math.round(performance.now() - validationStart),
+    detail: `Valid ${validation.format} barcode (${cleaned}, GTIN check digit verified).`,
+  });
+
+  // Stage 2: Product Catalogue Miss (when not force-refreshed, already checked above)
+  options?.onStep?.('local');
+  stages.push({
+    stage: 'catalog',
+    label: '2. Product Catalogue Check',
+    status: options?.forceRefresh ? 'skipped' : 'miss',
+    durationMs: 1,
+    detail: options?.forceRefresh
+      ? 'Bypassed catalogue cache because live refresh was requested.'
+      : `UPC ${cleaned} is not in the built-in 120-product catalogue or saved cache.`,
+  });
+
+  // Offline check before network calls
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    stages.push({
+      stage: 'external_api',
+      label: '3. External Product API (Open Food Facts)',
+      status: 'error',
+      durationMs: 0,
+      httpStatus: 0,
+      errorCode: 'API_CONNECTION_ERROR',
+      detail: 'Browser reports no internet connection (navigator.onLine is false).',
+    });
+    stages.push({
+      stage: 'gemini_fallback',
+      label: '4. Gemini Backend Fallback',
+      status: 'skipped',
+      durationMs: 0,
+      detail: 'Skipped — device is offline.',
+    });
+    const copy = getUserFriendlyErrorCopy('API_CONNECTION_ERROR', cleaned);
+    const diagnostics: LookupDiagnostics = {
+      input: trimmedRaw,
+      normalizedBarcode: cleaned,
+      barcodeFormat: validation.format,
+      hasValidCheckDigit: validation.hasValidCheckDigit,
+      timestamp,
+      totalDurationMs: Math.round(performance.now() - totalStart),
+      finalOutcome: 'failed',
+      primaryErrorCode: 'API_CONNECTION_ERROR',
+      userTitle: copy.title,
+      userMessage: copy.message,
+      stages,
+    };
+    logLookupDiagnostics(diagnostics);
+    return {
+      status: 'error',
+      barcode: cleaned,
+      errorCode: 'API_CONNECTION_ERROR',
+      userTitle: copy.title,
+      userMessage: copy.message,
+      diagnostics,
+    };
+  }
+
+  // Stage 3: External Product API (Open Food Facts v2 via reliable Express server proxy)
+  options?.onStep?.('api');
+  const offRes = await callServerExternalProductApi(cleaned);
+
+  if (offRes.found && offRes.product) {
+    const missingFields = getMissingFieldNames(offRes.product);
+    const incompleteData = isProductDataIncomplete(offRes.product);
+
+    stages.push({
+      stage: 'external_api',
+      label: '3. External Product API (Open Food Facts)',
+      status: incompleteData ? 'partial' : 'success',
+      durationMs: offRes.durationMs,
+      httpStatus: offRes.httpStatus,
+      errorCode: incompleteData ? 'INCOMPLETE_PRODUCT_DATA' : null,
+      endpoint: offRes.endpoint,
+      attempts: offRes.attempts,
+      variantsTried: offRes.variantsTried,
+      missingFields: incompleteData ? missingFields : undefined,
+      detail: incompleteData
+        ? `${offRes.message} Missing fields: ${missingFields.join(', ')}.`
+        : offRes.message,
+    });
+
+    // Gemini fallback runs ONLY when the external API does not provide a usable result
+    stages.push({
+      stage: 'gemini_fallback',
+      label: '4. Gemini Backend Fallback',
+      status: 'skipped',
+      durationMs: 0,
+      detail:
+        'Skipped — Open Food Facts returned a usable product record. Use "Fill missing info with AI" on the product page if you want optional enrichment.',
+    });
+
+    const diagnostics: LookupDiagnostics = {
+      input: trimmedRaw,
+      normalizedBarcode: cleaned,
+      barcodeFormat: validation.format,
+      hasValidCheckDigit: validation.hasValidCheckDigit,
+      timestamp,
+      totalDurationMs: Math.round(performance.now() - totalStart),
+      finalOutcome: incompleteData ? 'incomplete' : 'found',
+      resolvedSource: 'openfoodfacts-live',
+      primaryErrorCode: incompleteData ? 'INCOMPLETE_PRODUCT_DATA' : undefined,
+      missingFields: incompleteData ? missingFields : undefined,
+      stages,
+    };
+    logLookupDiagnostics(diagnostics);
+    return {
+      status: 'found',
+      product: offRes.product,
+      origin: 'openfoodfacts-live',
+      incompleteData,
+      missingFields,
+      diagnostics,
+    };
+  }
+
+  // Record Stage 3 miss / failure accurately
+  const offErrorCode = offRes.errorCode ?? 'PRODUCT_NOT_FOUND';
+  stages.push({
+    stage: 'external_api',
+    label: '3. External Product API (Open Food Facts)',
+    status: offErrorCode === 'PRODUCT_NOT_FOUND' ? 'miss' : 'error',
+    durationMs: offRes.durationMs,
+    httpStatus: offRes.httpStatus,
+    errorCode: offErrorCode,
+    endpoint: offRes.endpoint,
+    attempts: offRes.attempts,
+    variantsTried: offRes.variantsTried,
+    detail: offRes.message,
+  });
+
+  // Stage 4: Gemini Backend Fallback (only when external API did not provide a usable result)
   if (!options?.skipAiFallback) {
     options?.onStep?.('ai');
     const aiRes = await callServerAiLookup({barcode: cleaned});
+
     if (aiRes.ok && aiRes.data?.found) {
+      const mappedAiProduct = mapAiResponseToRecord(aiRes.data, cleaned);
+      const missingFields = getMissingFieldNames(mappedAiProduct);
+      const incompleteData = isProductDataIncomplete(mappedAiProduct);
+
+      stages.push({
+        stage: 'gemini_fallback',
+        label: '4. Gemini Backend Fallback',
+        status: incompleteData ? 'partial' : 'success',
+        durationMs: aiRes.durationMs,
+        httpStatus: aiRes.httpStatus,
+        errorCode: incompleteData ? 'INCOMPLETE_PRODUCT_DATA' : null,
+        endpoint: '/api/ai-product-lookup',
+        attempts: aiRes.attempts,
+        model: aiRes.model,
+        searchGroundingUsed: aiRes.searchGroundingUsed,
+        missingFields: incompleteData ? missingFields : undefined,
+        detail: incompleteData
+          ? `Identified "${mappedAiProduct.name}" via ${aiRes.model} + Google Search grounding, with partial data (missing: ${missingFields.join(', ')}).`
+          : `Identified "${mappedAiProduct.name}" via ${aiRes.model} + Google Search grounding.`,
+      });
+
+      const diagnostics: LookupDiagnostics = {
+        input: trimmedRaw,
+        normalizedBarcode: cleaned,
+        barcodeFormat: validation.format,
+        hasValidCheckDigit: validation.hasValidCheckDigit,
+        timestamp,
+        totalDurationMs: Math.round(performance.now() - totalStart),
+        finalOutcome: incompleteData ? 'incomplete' : 'found',
+        resolvedSource: 'ai-online-lookup',
+        primaryErrorCode: incompleteData ? 'INCOMPLETE_PRODUCT_DATA' : undefined,
+        missingFields: incompleteData ? missingFields : undefined,
+        stages,
+      };
+      logLookupDiagnostics(diagnostics);
       return {
         status: 'found',
-        product: mapAiResponseToRecord(aiRes.data, cleaned),
+        product: mappedAiProduct,
         origin: 'ai-online-lookup',
+        incompleteData,
+        missingFields,
+        diagnostics,
       };
     }
-    if (offNetworkError && !aiRes.ok) {
-      return {
-        status: 'network_error',
-        barcode: cleaned,
-        message: offNetworkError,
-      };
-    }
+
+    const aiErrorCode: LookupErrorCode = aiRes.ok
+      ? (aiRes.errorCode ?? 'PRODUCT_NOT_FOUND')
+      : (aiRes.errorCode ?? 'GEMINI_ERROR');
+
+    stages.push({
+      stage: 'gemini_fallback',
+      label: '4. Gemini Backend Fallback',
+      status: aiErrorCode === 'PRODUCT_NOT_FOUND' ? 'miss' : 'error',
+      durationMs: aiRes.durationMs,
+      httpStatus: aiRes.httpStatus,
+      errorCode: aiErrorCode,
+      endpoint: '/api/ai-product-lookup',
+      attempts: aiRes.attempts,
+      model: aiRes.model,
+      searchGroundingUsed: aiRes.searchGroundingUsed,
+      detail:
+        aiRes.errorMessage ||
+        (aiErrorCode === 'PRODUCT_NOT_FOUND'
+          ? 'Gemini search completed without finding a verified product listing.'
+          : `Gemini fallback failed with ${aiErrorCode} (HTTP ${aiRes.httpStatus}).`),
+    });
+
+    // Choose the true root-cause error code instead of masking failures as PRODUCT_NOT_FOUND
+    const primaryErrorCode: LookupErrorCode =
+      aiErrorCode !== 'PRODUCT_NOT_FOUND'
+        ? aiErrorCode
+        : offErrorCode !== 'PRODUCT_NOT_FOUND'
+          ? offErrorCode
+          : 'PRODUCT_NOT_FOUND';
+
+    const copy = getUserFriendlyErrorCopy(primaryErrorCode, cleaned);
+    const diagnostics: LookupDiagnostics = {
+      input: trimmedRaw,
+      normalizedBarcode: cleaned,
+      barcodeFormat: validation.format,
+      hasValidCheckDigit: validation.hasValidCheckDigit,
+      timestamp,
+      totalDurationMs: Math.round(performance.now() - totalStart),
+      finalOutcome: 'failed',
+      primaryErrorCode,
+      userTitle: copy.title,
+      userMessage: copy.message,
+      stages,
+    };
+    logLookupDiagnostics(diagnostics);
     return {
-      status: 'not_found',
+      status: 'error',
       barcode: cleaned,
-      aiAttempted: true,
-      aiUnavailable: Boolean(aiRes.unavailable),
+      errorCode: primaryErrorCode,
+      userTitle: copy.title,
+      userMessage: copy.message,
+      diagnostics,
     };
   }
 
-  if (offNetworkError) {
-    return {
-      status: 'network_error',
-      barcode: cleaned,
-      message: offNetworkError,
-    };
-  }
+  stages.push({
+    stage: 'gemini_fallback',
+    label: '4. Gemini Backend Fallback',
+    status: 'skipped',
+    durationMs: 0,
+    detail: 'Skipped by lookup configuration.',
+  });
 
-  return {status: 'not_found', barcode: cleaned};
+  const copy = getUserFriendlyErrorCopy(offErrorCode, cleaned);
+  const diagnostics: LookupDiagnostics = {
+    input: trimmedRaw,
+    normalizedBarcode: cleaned,
+    barcodeFormat: validation.format,
+    hasValidCheckDigit: validation.hasValidCheckDigit,
+    timestamp,
+    totalDurationMs: Math.round(performance.now() - totalStart),
+    finalOutcome: 'failed',
+    primaryErrorCode: offErrorCode,
+    userTitle: copy.title,
+    userMessage: copy.message,
+    stages,
+  };
+  logLookupDiagnostics(diagnostics);
+  return {
+    status: 'error',
+    barcode: cleaned,
+    errorCode: offErrorCode,
+    userTitle: copy.title,
+    userMessage: copy.message,
+    diagnostics,
+  };
 }
 
 export async function searchOpenFoodFactsLive(query: string): Promise<CatalogProductRecord[]> {
